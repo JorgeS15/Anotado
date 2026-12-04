@@ -18,6 +18,14 @@ const backupKeep = Number(process.env.BACKUP_KEEP ?? 30);
 const trashDays = Number(process.env.TRASH_DAYS ?? 30);
 const trustProxy = !/^(0|false|no)$/i.test(process.env.TRUST_PROXY ?? 'true');
 const apiToken = process.env.ANOTADO_API_TOKEN || undefined;
+// The official app's fingerprint is built into the image; ANDROID_CERT_FINGERPRINTS adds others (e.g. your own build).
+const androidFingerprints = [
+  ...new Set(
+    [process.env.ANOTADO_ANDROID_FINGERPRINT ?? '', ...(process.env.ANDROID_CERT_FINGERPRINTS ?? '').split(',')]
+      .map((f) => f.trim().toUpperCase())
+      .filter((f) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(f)),
+  ),
+];
 const updateCheck = !/^(0|false|no)$/i.test(process.env.UPDATE_CHECK ?? 'true');
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
 
@@ -83,6 +91,7 @@ const { app, broadcast } = createApp({
   updates,
   remote,
   push,
+  androidFingerprints,
 });
 
 const purge = () => {

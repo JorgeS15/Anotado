@@ -77,6 +77,7 @@ docker compose up -d
 | `TRUST_PROXY`      | não         | `true` (por omissão) atrás do Caddy; `false` se a porta estiver exposta diretamente. |
 | `VAPID_SUBJECT`    | não         | Contacto enviado aos serviços de notificações (`mailto:…` ou `https://…`). |
 | `UPDATE_CHECK`     | não         | `false` para não verificar uma vez por dia se há uma versão nova no GitHub.  |
+| `ANDROID_CERT_FINGERPRINTS` | não | Impressões digitais SHA-256 (separadas por vírgulas) de outras compilações da app Android, além da oficial. |
 | `TZ`               | não         | Fuso horário.                                                                |
 
 Os dados ficam em `/data/anotado.db` (SQLite). Todos os dias é escrito um backup em
@@ -142,6 +143,40 @@ Com a app instalada no Android:
 - Um toque longo no ícone mostra os atalhos **Nova nota** e **Nova checklist**.
 - A app pede ao sistema para não apagar as notas guardadas no telemóvel, mesmo com pouco espaço.
 - Quando há uma versão nova, aparece um aviso com o botão **Atualizar**.
+
+## App Android
+
+Além da PWA, há uma app Android (`anotado-X.Y.Z.apk`, anexada a cada
+[release](https://github.com/JorgeS15/Anotado/releases)). Abre o teu servidor em ecrã inteiro, com o
+mesmo motor do Chrome, por isso tudo funciona como na PWA: offline, lembretes com notificação,
+partilhar de outras apps e atalhos no ícone.
+
+1. Descarrega o APK no telemóvel e instala-o (o Android pede para permitir apps desta origem).
+2. Da primeira vez, escreve o endereço do teu servidor (por exemplo `notas.teudominio.pt`). A app
+   confirma que é um servidor Anotado antes de o guardar.
+3. Para trocar de servidor: toque longo no ícone → **Mudar de servidor**.
+
+A imagem Docker já sabe a impressão digital da app oficial e publica-a em
+`/.well-known/assetlinks.json`; é isso que deixa a app abrir sem a barra de endereço do Chrome.
+Precisa do Chrome (ou outro browser compatível) instalado no telemóvel.
+
+<details>
+<summary>Para quem mantém o repositório: a chave de assinatura (uma vez só)</summary>
+
+```sh
+keytool -genkeypair -keystore anotado.jks -alias anotado -keyalg RSA -keysize 4096 \
+  -validity 10000 -dname "CN=Anotado"
+base64 -w0 anotado.jks   # copia o resultado
+```
+
+No GitHub, em **Settings → Secrets and variables → Actions**, cria `ANDROID_KEYSTORE` (o texto em
+base64) e `ANDROID_KEYSTORE_PASSWORD` (a password escolhida). Guarda o `anotado.jks` num sítio
+seguro: sem ele, as próximas versões da app não se instalam por cima das anteriores. Sem estes
+secrets, o CI compila só uma versão de teste (debug), que não é anexada às releases.
+
+Quem compilar a sua própria app (`cd android && gradle assembleRelease`) indica a impressão digital
+dela em `ANDROID_CERT_FINGERPRINTS`.
+</details>
 
 ## Lembretes
 
@@ -213,6 +248,7 @@ Estrutura:
 ```
 server/   API (Hono + SQLite nativo do Node), autenticação, eventos em tempo real; serve o frontend
 web/      Frontend (Svelte 5 + Vite + PWA), guarda as notas em IndexedDB para uso offline
+android/  App Android (Trusted Web Activity) que abre o servidor escolhido
 e2e/      Testes end-to-end (Playwright)
 ```
 

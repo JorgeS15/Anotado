@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_explanation">Escreve o endereço do teu servidor Anotado.</string>
+    <string name="setup_hint">notas.exemplo.pt</string>
+    <string name="setup_button">Abrir</string>
+    <string name="setup_checking">A verificar…</string>
+    <string name="setup_invalid">Escreve um endereço https://, por exemplo notas.exemplo.pt.</string>
+    <string name="setup_unreachable">Nenhum servidor Anotado respondeu neste endereço. Confirma-o e à ligação.</string>
+    <string name="shortcut_note">Nova nota</string>
+    <string name="shortcut_checklist">Nova checklist</string>
+    <string name="shortcut_server">Mudar de servidor</string>
+</resources>

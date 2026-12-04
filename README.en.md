@@ -78,6 +78,7 @@ docker compose up -d
 | `TRUST_PROXY`       | no       | `true` (default) behind a reverse proxy; `false` if the port is exposed directly. |
 | `VAPID_SUBJECT`     | no       | Contact sent to push services (`mailto:…` or `https://…`).                  |
 | `UPDATE_CHECK`      | no       | `false` to stop checking GitHub once a day for a new release.               |
+| `ANDROID_CERT_FINGERPRINTS` | no | SHA-256 fingerprints (comma separated) of other builds of the Android app, besides the official one. |
 | `TZ`                | no       | Time zone.                                                                  |
 
 Data lives in `/data/anotado.db` (SQLite). A backup is written every day to
@@ -122,6 +123,19 @@ Open the address in **Chrome** (Android), sign in and choose **Anotado menu → 
 
 On Android, Anotado then appears in other apps' **Share** menu (shared text and links become a new
 note), and a long press on its icon offers **new note** and **new checklist** shortcuts.
+
+## Android app
+
+Besides the PWA there is an Android app (`anotado-X.Y.Z.apk`, attached to each
+[release](https://github.com/JorgeS15/Anotado/releases)). It opens your server full screen with
+Chrome's engine, so everything works as in the PWA: offline, reminders, sharing from other apps and
+icon shortcuts. The first time, it asks for your server's address (and checks it is an Anotado
+server); a long press on the icon → **Change server** switches to another one.
+
+The Docker image knows the official app's fingerprint and serves it in `/.well-known/assetlinks.json`,
+which lets the app open without Chrome's address bar. Repository maintainers set the signing key once
+as the `ANDROID_KEYSTORE` (base64 of the .jks) and `ANDROID_KEYSTORE_PASSWORD` secrets; your own build
+of the app needs its fingerprint in `ANDROID_CERT_FINGERPRINTS`.
 
 ## Reminders
 
@@ -182,6 +196,7 @@ cd web && npm install && npm run dev
 ```
 server/   API (Hono + Node's built-in SQLite), auth, real-time events; serves the frontend
 web/      Frontend (Svelte 5 + Vite + PWA), stores notes in IndexedDB for offline use
+android/  Android app (Trusted Web Activity) that opens the chosen server
 e2e/      End-to-end tests (Playwright)
 ```
 

@@ -181,3 +181,14 @@ test('signing out other devices revokes their sessions but keeps this one and th
   assert.equal((await call('/api/notes', { headers: bearer })).status, 200);
   assert.equal(store.getMeta('session_epoch'), '1');
 });
+
+test('serves the Android asset links only when a fingerprint is configured', async () => {
+  const fingerprint = Array(32).fill('AB').join(':');
+  const { call } = setup({ androidFingerprints: [fingerprint] });
+  const res = await call('/.well-known/assetlinks.json');
+  assert.equal(res.status, 200);
+  const [statement] = await res.json();
+  assert.equal(statement.target.package_name, 'io.github.jorges15.anotado');
+  assert.deepEqual(statement.target.sha256_cert_fingerprints, [fingerprint]);
+  assert.equal((await setup().call('/.well-known/assetlinks.json')).status, 404);
+});

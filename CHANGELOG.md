@@ -6,6 +6,7 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 ## [1.2.0] - 2026-11-26
 
 ### Added
+- **App Android** (`anotado-X.Y.Z.apk` nas releases): abre o teu servidor em ecrã inteiro com o motor do Chrome, por isso funciona offline, com lembretes, partilha e atalhos como a PWA. O endereço do servidor escolhe-se da primeira vez e muda-se com um toque longo no ícone → Mudar de servidor. O servidor publica `/.well-known/assetlinks.json` com a impressão digital da app oficial (e as de `ANDROID_CERT_FINGERPRINTS`), e o CI compila, assina e anexa o APK a cada release.
 - **Lembretes com notificação**: o sino no editor define um lembrete (atalhos como "Amanhã às 9:00" ou uma data à escolha). Na hora, o servidor envia uma notificação Web Push a todos os dispositivos com notificações ativas, mesmo com a app fechada, e tocar nela abre a nota. Com a app aberta, aparece também um aviso. Menu → Lembretes mostra as notas com lembrete agrupadas por dia. As notificações ativam-se, desligam-se e testam-se em Servidor e backups. Sem dependências novas: a encriptação e o VAPID usam o `crypto` do Node.
 - **Nomes para as cores** (Menu → Nomes das cores): por exemplo, verde = "Compras". Aparecem no filtro e ao escolher a cor, e são partilhados por todos os dispositivos.
 - **Checklists**: "Desmarcar tudo" e "Apagar concluídos" (com Anular) no menu da nota, e os itens concluídos podem ser recolhidos num toque.

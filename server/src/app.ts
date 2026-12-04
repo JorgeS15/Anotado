@@ -55,7 +55,12 @@ export interface AppOptions {
   remote?: WebDavUploader;
   /** Web Push for reminders. */
   push?: PushConfig;
+  /** SHA-256 fingerprints of the Android app's signing certificates, for /.well-known/assetlinks.json. */
+  androidFingerprints?: string[];
 }
+
+/** The Android app (a Trusted Web Activity that opens this server). */
+export const ANDROID_PACKAGE = 'io.github.jorges15.anotado';
 
 export function createApp({
   store,
@@ -71,6 +76,7 @@ export function createApp({
   updates,
   remote,
   push,
+  androidFingerprints = [],
 }: AppOptions) {
   const app = new Hono();
   const sessions = new Sessions(secret, password, Number(store.getMeta('session_epoch') ?? 0) || 0);
@@ -484,6 +490,18 @@ export function createApp({
   );
 
   app.all('/api/*', (c) => c.json({ error: 'not found' }, 404));
+
+  // Lets the Android app open this server full screen, without the browser's address bar.
+  app.get('/.well-known/assetlinks.json', (c) => {
+    if (!androidFingerprints.length) return c.json([], 404);
+    c.header('Cache-Control', 'public, max-age=3600');
+    return c.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: { namespace: 'android_app', package_name: ANDROID_PACKAGE, sha256_cert_fingerprints: androidFingerprints },
+      },
+    ]);
+  });
 
   // --- Frontend -----------------------------------------------------------
 

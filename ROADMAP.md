@@ -11,7 +11,7 @@ O Anotado quer continuar a ser **simples**: uma ideia só entra se não complica
 
 ## Feito na 1.2.0
 
-Lembretes com notificação, interface em inglês, nomes para as cores, ordem manual das notas, sub-itens, "Desmarcar tudo", "Apagar concluídos" e concluídos recolhíveis nas checklists, modelos de notas, ecrã
+App Android, lembretes com notificação, interface em inglês, nomes para as cores, ordem manual das notas, sub-itens, "Desmarcar tudo", "Apagar concluídos" e concluídos recolhíveis nas checklists, modelos de notas, ecrã
 "Servidor e backups" com restauro, cópia dos backups para WebDAV, terminar sessão nos outros dispositivos, `TRASH_DAYS`, `TRUST_PROXY`, barra do sistema com a cor da nota,
 atalhos novos com ajuda (`?`), tamanho da letra, exportar e imprimir uma nota, aviso de versão nova,
 token de API para automações com guia para o Home Assistant, README em inglês com capturas de ecrã,
@@ -22,7 +22,7 @@ CI de volta ao `ubuntu-latest` e o `App.svelte` dividido em componentes. Detalhe
 | # | O quê | Porquê | Esforço |
 |---|---|---|---|
 | 1 | **Testar a importação do ColorNote com um backup real** | O formato não é público. A importação só foi testada com ficheiros gerados no mesmo formato. As mensagens de erro dizem em que passo um backup falha. | P |
-| 2 | **Experimentar os lembretes num telemóvel real e o guia do Home Assistant numa instalação real** | As notificações foram testadas no Chromium (encriptação conforme o RFC 8291), mas não num Android ou iPhone com o serviço de push real. Os exemplos do Home Assistant seguem a documentação, mas ainda não correram numa instalação. | P |
+| 2 | **Experimentar a app Android e os lembretes num telemóvel real, e o guia do Home Assistant numa instalação real** | O APK é compilado no CI, mas ainda não foi instalado num telemóvel. As notificações foram testadas no Chromium (encriptação conforme o RFC 8291), mas não num Android ou iPhone com o serviço de push real. Os exemplos do Home Assistant seguem a documentação, mas ainda não correram numa instalação. | P |
 | 3 | **Atualizar as versões principais quando fizer sentido** | Os PRs do Dependabot com versões principais foram fechados. O Node 24 é LTS até 2028; o TypeScript 7 espera pelo suporte do `svelte-check`. | P |
 
 ## Próximo — uso do dia a dia (1.3)
@@ -51,7 +51,7 @@ CI de volta ao `ubuntu-latest` e o `App.svelte` dividido em componentes. Detalhe
 ## Fora do âmbito (por agora)
 
 - **Vários utilizadores e partilha de notas** — mudaria o modelo de dados e a autenticação. O Anotado é pessoal.
-- **App nativa com widget** (Capacitor ou Kotlin) — a PWA já funciona offline e instala-se como app. O widget é a única coisa que exigiria código nativo.
+- **Widget no ecrã inicial do Android** — a app Android abre a PWA (Trusted Web Activity); um widget exigiria uma app nativa à parte.
 - **Encriptação ponta a ponta** — complexo de fazer bem. Hoje os dados estão no teu servidor, atrás do HTTPS do Caddy.
 - **Pastas, etiquetas e ligações entre notas** — as cores fazem de categorias, de propósito.
 
