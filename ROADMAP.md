@@ -9,47 +9,65 @@ O Anotado quer continuar a ser **simples**: uma ideia só entra se não complica
 
 ---
 
-## Agora — fiabilidade e versão pública (1.1.x)
+## Feito na 1.2.0
 
-Feitos na 1.1.3: alterações recusadas pelo servidor já não se perdem, limites visíveis no editor e sessão renovada com o uso.
+App Android, lembretes com notificação, interface em inglês, nomes para as cores, ordem manual das notas, sub-itens, "Desmarcar tudo", "Apagar concluídos" e concluídos recolhíveis nas checklists, modelos de notas, ecrã
+"Servidor e backups" com restauro, cópia dos backups para WebDAV, terminar sessão nos outros dispositivos, `TRASH_DAYS`, `TRUST_PROXY`, barra do sistema com a cor da nota,
+atalhos novos com ajuda (`?`), tamanho da letra, exportar e imprimir uma nota, aviso de versão nova,
+token de API para automações com guia para o Home Assistant, README em inglês com capturas de ecrã,
+CI de volta ao `ubuntu-latest` e o `App.svelte` dividido em componentes. Detalhes no [CHANGELOG](CHANGELOG.md).
 
-| # | O quê | Porquê | Esforço |
-|---|---|---|---|
-| 1 | **Testar a importação do ColorNote com um backup real** | O formato não é público. A importação só foi testada com ficheiros gerados no mesmo formato. Desde a 1.1.3, as mensagens de erro dizem em que passo um backup falha. | P |
-| 2 | **README em inglês e captura de ecrã** | Para um projeto público, o README só em português chega a pouca gente, e uma imagem explica a app em segundos. | P |
-| 3 | **Atualizar o Playwright e voltar ao `ubuntu-latest` no CI** | O CI está fixo no Ubuntu 24.04 porque o Playwright 1.56 não suporta o 26.04. | P |
-| 4 | **Rever os PRs do Dependabot com versões principais** | TypeScript 7, Node 26, `@types/node` 26: atualizar um de cada vez, com os testes a confirmar, ou fechar. | P–M |
-| 5 | **Dividir o `App.svelte`** | Com quase 900 linhas, junta cabeçalho, filtros, seleção, menus e navegação. Separar em componentes torna as próximas alterações mais seguras. | M |
-
-## Próximo — uso do dia a dia (1.2)
+## Agora — confirmar no mundo real
 
 | # | O quê | Porquê | Esforço |
 |---|---|---|---|
-| 6 | **Ações em bloco nas checklists**: "Desmarcar tudo" e "Apagar concluídos" | Essencial para listas de compras reutilizadas. É das coisas mais usadas no ColorNote. | P |
-| 7 | **Nomes para as cores** (ex.: verde = "Compras", azul = "Trabalho") | As cores fazem de categorias. Com nome, o filtro fica claro e mais fácil de lembrar. | P |
-| 8 | **Restaurar backups do servidor a partir da app** | Os backups diários já existem em `/data/backups`, mas para os usar é preciso aceder ao servidor e importar o JSON à mão. Um ecrã "Backups" com a lista e um botão "Restaurar" resolve isso. | M |
-| 9 | **Ordem manual das notas** (arrastar na grelha) | Hoje só há ordenação automática (data, cor, título). | M |
-| 10 | **Acessibilidade com teclado e leitor de ecrã** | Os diálogos não prendem o foco, os menus não respondem às setas e só dá para reordenar a checklist com o rato ou o dedo. | M |
-| 11 | **Dias no lixo configuráveis** (`TRASH_DAYS`) | Os 30 dias estão fixos no código. | P |
-| 12 | **Cor da barra do sistema igual à da nota aberta** | No telemóvel, a barra de estado fica amarela mesmo com uma nota azul aberta. | P |
+| 1 | **Testar a importação do ColorNote com um backup real** | O formato não é público. A importação só foi testada com ficheiros gerados no mesmo formato. As mensagens de erro dizem em que passo um backup falha. | P |
+| 2 | **Experimentar a app Android e os lembretes num telemóvel real, e o guia do Home Assistant numa instalação real** | O APK é compilado no CI, mas ainda não foi instalado num telemóvel. As notificações foram testadas no Chromium, mas não com o serviço de push do Android ou do iPhone. Os exemplos do Home Assistant ainda não correram numa instalação. | P |
+| 3 | **Criar a chave de assinatura da app Android** | Sem os secrets `ANDROID_KEYSTORE` e `ANDROID_KEYSTORE_PASSWORD`, o CI só gera uma versão de teste, que abre com a barra de endereço do Chrome. | P |
 
-## Depois — funcionalidades maiores (1.3+)
+## 1.3 — Segurança e conta
 
 | # | O quê | Porquê | Esforço |
 |---|---|---|---|
-| 13 | **Lembretes com notificação** | É a maior funcionalidade do ColorNote que falta. Numa PWA exige Web Push enviado pelo servidor, com chaves VAPID e permissão de notificações. | G |
-| 14 | **Interface em inglês** (e outras línguas) | A interface só existe em português. Num projeto público, a língua seguiria a do browser. | M |
-| 15 | **Backups fora do servidor** (WebDAV, S3 ou uma pasta sincronizada) | Hoje os backups ficam no mesmo disco que a base de dados: se o disco falhar, perde-se tudo. | M |
-| 16 | **Mudar a password e terminar outras sessões a partir da app** | Hoje a password só se muda na variável de ambiente, o que termina todas as sessões. | M |
+| 4 | **Entrar com passkey** (impressão digital, rosto ou PIN do telemóvel) | Mais rápido no telemóvel e imune a phishing. A password continua como alternativa. | M |
+| 5 | **Lista de sessões** | Ver os dispositivos com sessão aberta (nome, último acesso) e terminar um de cada vez. Hoje só dá para terminar todos os outros. | P |
+| 6 | **Mudar a password a partir da app** | Hoje só se muda na variável de ambiente, o que obriga a reiniciar o servidor. | P–M |
+| 7 | **Verificação em dois passos (TOTP)** | Um código de uma app autenticadora além da password, para quem não use passkeys. | P |
+| 8 | **Entrar pelo Authelia ou Authentik** | Para quem já tem um login único à frente do Caddy: o Anotado confia no utilizador que o proxy indica. | P |
+| 9 | **Backups remotos encriptados** | As cópias para WebDAV saem do teu servidor; encriptá-las com uma chave só tua protege-as no Nextcloud ou no NAS. | P |
+
+## 1.4 — Mais ColorNote
+
+| # | O quê | Porquê | Esforço |
+|---|---|---|---|
+| 10 | **Lembretes repetidos** (diário, semanal, mensal, anual) | Contas a pagar, aniversários, rotinas. O ColorNote tem. | M |
+| 11 | **"Adiar" na própria notificação** (10 minutos, 1 hora, amanhã) | Tratar o lembrete sem abrir a app. | P |
+| 12 | **Checklists que se desmarcam sozinhas** num dia fixo | A lista semanal das compras volta a ficar por fazer à segunda, sem tocar em nada. | P |
+| 13 | **Importar do Google Keep** (Google Takeout) | Mesma ideia da importação do ColorNote, para quem vem do Keep. | P |
+| 14 | **Exportar tudo em Markdown** (ZIP) | Um ficheiro por nota, legível em qualquer editor: as notas nunca ficam presas à app. | P |
+| 15 | **Calendário em grelha** (mês e semana) | A vista Lembretes já agrupa por dia; a grelha mostra o mês de relance. | M |
+
+## 1.5 — Notas sensíveis
+
+| # | O quê | Porquê | Esforço |
+|---|---|---|---|
+| 16 | **Bloquear notas** com PIN ou impressão digital | Esconde notas sensíveis de quem pega no telemóvel. É só um bloqueio visual: os dados no servidor ficam como as outras notas. | M |
+
+## Depois — conteúdo rico
+
+| # | O quê | Porquê | Esforço |
+|---|---|---|---|
 | 17 | **Imagens nas notas** | Fotos de recibos, quadros ou receitas. Exige guardar ficheiros, sincronizá-los e incluí-los nos backups. | G |
 | 18 | **Formatação simples** (negrito, listas com marcadores) | Só se for possível sem complicar o editor. | M |
-| 19 | **`TRUST_PROXY` configurável** | O limite de tentativas de login confia no cabeçalho do Caddy. Uma opção explícita protege quem expuser a porta diretamente. | P |
+| 19 | **Checklists como listas de tarefas do Home Assistant** (integração *todo*) | Verias e marcarias a lista de compras no painel do Home Assistant. Exige uma integração própria em Python; a API já existe. | G |
+| 20 | **Rever a app com um leitor de ecrã** (TalkBack, NVDA) | O teclado já funciona em toda a app; falta confirmar o que os leitores de ecrã anunciam. | P–M |
+| 21 | **Mais línguas** | Cada língua nova é só um dicionário (`web/src/lib/i18n-en.ts` serve de modelo). | P |
 
-## Fora do âmbito (por agora)
+## Fora do âmbito
 
-- **Vários utilizadores e partilha de notas** — mudaria o modelo de dados e a autenticação. O Anotado é pessoal.
-- **App nativa com widget** (Capacitor ou Kotlin) — a PWA já funciona offline e instala-se como app. O widget é a única coisa que exigiria código nativo.
-- **Encriptação ponta a ponta** — complexo de fazer bem. Hoje os dados estão no teu servidor, atrás do HTTPS do Caddy.
+- **Vários utilizadores e partilha de notas** — o Anotado é pessoal: um utilizador, um servidor.
+- **Encriptação ponta a ponta** — o servidor é teu e está atrás de HTTPS. Encriptar tudo no dispositivo impediria as automações, o texto das notificações e a recuperação de uma frase-passe esquecida.
+- **Widget no ecrã inicial do Android** — a app Android abre a PWA (Trusted Web Activity); um widget exigiria uma app nativa à parte.
 - **Pastas, etiquetas e ligações entre notas** — as cores fazem de categorias, de propósito.
 
 ---

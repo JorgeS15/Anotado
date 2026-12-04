@@ -14,6 +14,9 @@ RUN npm ci --omit=dev
 
 # --- Runtime ---------------------------------------------------------------
 FROM node:24-alpine
+# SHA-256 of the official Android app's signing certificate (set by the CI), for assetlinks.json.
+ARG ANDROID_CERT_FINGERPRINT=""
+ENV ANOTADO_ANDROID_FINGERPRINT=$ANDROID_CERT_FINGERPRINT
 ENV NODE_ENV=production \
     PORT=4008 \
     DATA_DIR=/data \
