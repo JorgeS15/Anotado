@@ -14,10 +14,10 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
-    "hono": "^4.9.0"
+    "hono": "^4.13.23"
   },
   "devDependencies": {
-    "@types/node": "^22.18.0",
+    "@types/node": "^22.20.7",
     "typescript": "^5.9.0"
   }
 }
