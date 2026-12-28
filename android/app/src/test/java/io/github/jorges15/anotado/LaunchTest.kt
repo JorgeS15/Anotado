@@ -7,6 +7,7 @@ import org.junit.Test
 class LaunchTest {
     @Test
     fun normalizesServerAddresses() {
+        assertEquals("https://notas.exemplo.pt", Launch.normalize("https://Notas.Exemplo.pt:443/"))
         assertEquals("https://notas.exemplo.pt", Launch.normalize("notas.exemplo.pt"))
         assertEquals("https://notas.exemplo.pt", Launch.normalize("  https://notas.exemplo.pt/  "))
         assertEquals("https://exemplo.pt:8443", Launch.normalize("https://exemplo.pt:8443/"))

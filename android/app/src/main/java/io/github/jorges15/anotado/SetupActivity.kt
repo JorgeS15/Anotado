@@ -31,10 +31,10 @@ class SetupActivity : Activity() {
             showCrash(it)
             return
         }
-        val server = Server.get(this)
+        val server = Server.get(this)?.let { Server.normalize(it) }
         // Shortcut extras are strings ("true"); other callers may send a boolean.
         val change = intent.getStringExtra(EXTRA_CHANGE) == "true" || intent.getBooleanExtra(EXTRA_CHANGE, false)
-        if (server != null && !change && Server.normalize(server) == server) {
+        if (server != null && !change) {
             open(server, pathFor(intent))
             return
         }
