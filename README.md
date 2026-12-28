@@ -72,6 +72,7 @@ docker compose up -d
 | `BACKUP_DIR`       | não         | Pasta dos backups diários (por omissão `/data/backups`). Pode ser outro volume, por exemplo um NAS. |
 | `BACKUP_WEBDAV_URL` | não        | Pasta WebDAV para onde copiar cada backup diário (Nextcloud, NAS…). Ver abaixo. |
 | `BACKUP_WEBDAV_USER` / `BACKUP_WEBDAV_PASSWORD` | não | Credenciais da pasta WebDAV. |
+| `BACKUP_ENCRYPTION_KEY` | não     | Frase-passe (16+ caracteres) para encriptar as cópias enviadas para o WebDAV. |
 | `TRASH_DAYS`       | não         | Dias que as notas ficam no lixo antes de serem apagadas (por omissão `30`).  |
 | `ANOTADO_API_TOKEN` | não        | Token para automações (24+ caracteres). Ver [Automações](docs/automacoes.md). |
 | `TRUST_PROXY`      | não         | `true` (por omissão) atrás do Caddy; `false` se a porta estiver exposta diretamente. |
@@ -100,6 +101,17 @@ uma pasta WebDAV; cada backup diário é lá copiado (e reenviado na hora seguin
 
 No Nextcloud, cria antes a pasta `Anotado` e usa uma palavra-passe de aplicação
 (Definições → Segurança). O estado da última cópia aparece em **Menu → Servidor e backups**.
+
+Com `BACKUP_ENCRYPTION_KEY` (por exemplo `openssl rand -base64 24`), as cópias remotas saem
+encriptadas (AES-256-GCM, `anotado-AAAA-MM-DD.json.enc`): quem tiver acesso ao Nextcloud ou ao NAS
+não as consegue ler. Os backups locais continuam legíveis, para o restauro na app. **Guarda a
+frase-passe noutro sítio**: sem ela, as cópias remotas não se abrem. Para decifrar uma cópia:
+
+```sh
+docker exec -i -e BACKUP_ENCRYPTION_KEY='a-tua-frase' anotado node src/decrypt-backup.ts < anotado-2026-01-01.json.enc > backup.json
+```
+
+O `backup.json` importa-se em **Menu → Importar backup**.
 
 A verificação de versões só pede a última release pública do Anotado à API do GitHub; não envia
 nada sobre o teu servidor.

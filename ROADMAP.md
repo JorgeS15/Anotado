@@ -25,13 +25,10 @@ CI de volta ao `ubuntu-latest` e o `App.svelte` dividido em componentes. Detalhe
 | 2 | **Experimentar a app Android e os lembretes num telemóvel real, e o guia do Home Assistant numa instalação real** | O APK é compilado no CI, mas ainda não foi instalado num telemóvel. As notificações foram testadas no Chromium, mas não com o serviço de push do Android ou do iPhone. Os exemplos do Home Assistant ainda não correram numa instalação. | P |
 | 3 | **Criar a chave de assinatura da app Android** | Sem os secrets `ANDROID_KEYSTORE` e `ANDROID_KEYSTORE_PASSWORD`, o CI só gera uma versão de teste, que abre com a barra de endereço do Chrome. | P |
 
-## 1.3 — Segurança e conta
+## Feito na 1.3.0 — Segurança e conta
 
-Feitos na 1.3.0: entrar com passkey, lista de sessões, mudar a password na app, verificação em dois passos e login único pelo Authelia ou Authentik.
-
-| # | O quê | Porquê | Esforço |
-|---|---|---|---|
-| 9 | **Backups remotos encriptados** | As cópias para WebDAV saem do teu servidor; encriptá-las com uma chave só tua protege-as no Nextcloud ou no NAS. | P |
+Entrar com passkey, lista de sessões, mudar a password na app, verificação em dois passos, login
+único pelo Authelia ou Authentik e backups remotos encriptados.
 
 ## 1.4 — Mais ColorNote
 

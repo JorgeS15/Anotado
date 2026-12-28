@@ -33,7 +33,7 @@ test('copies a backup to WebDAV, keeping the error when it fails', async () => {
   const calls: { url: string; auth: string | null; body: string }[] = [];
   let status = 201;
   const fake = (async (url: string, init: RequestInit) => {
-    calls.push({ url, auth: new Headers(init.headers).get('authorization'), body: String(init.body) });
+    calls.push({ url, auth: new Headers(init.headers).get('authorization'), body: Buffer.from(init.body as Uint8Array).toString() });
     return new Response(null, { status });
   }) as unknown as typeof fetch;
 
@@ -55,4 +55,39 @@ test('copies a backup to WebDAV, keeping the error when it fails', async () => {
   assert.equal(await up.upload(file, 20), false);
   assert.match(up.status.last_error!.message, /409/);
   assert.equal(up.status.last_ok?.at, 10);
+});
+
+test('WebDAV copies are encrypted when a key is set, and the script decrypts them', async () => {
+  const { WebDavUploader } = await import('../src/remote.ts');
+  const { decryptBackup, isEncryptedBackup } = await import('../src/backup-crypto.ts');
+  const { execFileSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'anotado-enc-'));
+  const file = join(dir, 'anotado-2026-02-03.json');
+  writeFileSync(file, '{"notes":["segredo"]}');
+  const key = 'uma-frase-passe-comprida';
+
+  let sent: { url: string; body: Buffer } | undefined;
+  const fake = (async (url: string, init: RequestInit) => {
+    sent = { url, body: Buffer.from(init.body as Uint8Array) };
+    return new Response(null, { status: 201 });
+  }) as unknown as typeof fetch;
+  const up = new WebDavUploader('https://cloud.example/dav', 'u', 'p', fake, key);
+  assert.equal(up.status.encrypted, true);
+  assert.equal(await up.upload(file), true);
+  assert.equal(sent!.url, 'https://cloud.example/dav/anotado-2026-02-03.json.enc');
+  assert.ok(isEncryptedBackup(sent!.body));
+  assert.ok(!sent!.body.includes(Buffer.from('segredo')));
+  assert.equal(decryptBackup(sent!.body, key).toString(), '{"notes":["segredo"]}');
+  assert.throws(() => decryptBackup(sent!.body, 'outra-frase-passe-comprida'), /Wrong key/);
+  // A tampered byte is detected.
+  const tampered = Buffer.from(sent!.body);
+  tampered[40] ^= 1;
+  assert.throws(() => decryptBackup(tampered, key));
+
+  const encFile = join(dir, 'copy.enc');
+  writeFileSync(encFile, sent!.body);
+  const out = execFileSync(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/decrypt-backup.ts', encFile], {
+    env: { ...process.env, BACKUP_ENCRYPTION_KEY: key },
+  });
+  assert.equal(out.toString(), '{"notes":["segredo"]}');
 });

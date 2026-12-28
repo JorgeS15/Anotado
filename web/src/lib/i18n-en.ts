@@ -79,6 +79,7 @@ export const en: Record<string, string> = {
   "Ctrl + Espaço": "Ctrl + Space",
   "Código da app autenticadora": "Authenticator app code",
   "Código de 6 dígitos": "6-digit code",
+  "Cópia encriptada para {target}:": "Encrypted copy to {target}:",
   "Cópia para {target}:": "Copy to {target}:",
   "Daqui a 1 hora": "In 1 hour",
   "Data de alteração": "Date modified",

@@ -6,6 +6,7 @@ import { generateSecret } from './auth.ts';
 import { dailyBackup, listBackups } from './backup.ts';
 import { Store } from './db.ts';
 import { sendDueReminders } from './reminders.ts';
+import { MIN_BACKUP_KEY } from './backup-crypto.ts';
 import { WebDavUploader } from './remote.ts';
 import { generateVapidKeys, type VapidKeys } from './webpush.ts';
 import { UpdateChecker } from './updates.ts';
@@ -61,8 +62,19 @@ if (apiToken && (apiToken.length < 24 || apiToken === password)) {
 
 const dbFile = resolve(dataDir, 'anotado.db');
 const backupDir = resolve(process.env.BACKUP_DIR || resolve(dataDir, 'backups'));
+const backupKey = process.env.BACKUP_ENCRYPTION_KEY || undefined;
+if (backupKey && backupKey.length < MIN_BACKUP_KEY) {
+  console.error(`BACKUP_ENCRYPTION_KEY must have at least ${MIN_BACKUP_KEY} characters. Try: openssl rand -base64 24`);
+  process.exit(1);
+}
 const remote = process.env.BACKUP_WEBDAV_URL
-  ? new WebDavUploader(process.env.BACKUP_WEBDAV_URL, process.env.BACKUP_WEBDAV_USER, process.env.BACKUP_WEBDAV_PASSWORD)
+  ? new WebDavUploader(
+      process.env.BACKUP_WEBDAV_URL,
+      process.env.BACKUP_WEBDAV_USER,
+      process.env.BACKUP_WEBDAV_PASSWORD,
+      fetch,
+      backupKey,
+    )
   : undefined;
 const store = new Store(dbFile);
 

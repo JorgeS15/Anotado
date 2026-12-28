@@ -111,6 +111,7 @@ export interface ServerStatus {
   /** Copy of the backups to WebDAV, if configured. */
   remote: {
     target: string;
+    encrypted?: boolean;
     last_ok?: { name: string; at: number };
     last_error?: { message: string; at: number };
   } | null;

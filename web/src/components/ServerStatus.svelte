@@ -130,7 +130,9 @@
     <h3>{t('Backups diários')}</h3>
     {#if status.remote}
       <p class="info" class:remote-error={status.remote.last_error}>
-        {t('Cópia para {target}:', { target: status.remote.target })}
+        {status.remote.encrypted
+          ? t('Cópia encriptada para {target}:', { target: status.remote.target })
+          : t('Cópia para {target}:', { target: status.remote.target })}
         {#if status.remote.last_error}
           {t('falhou {at} ({message}). Tenta outra vez dentro de uma hora.', {
             at: formatFull(status.remote.last_error.at),

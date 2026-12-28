@@ -73,6 +73,7 @@ docker compose up -d
 | `BACKUP_DIR`        | no       | Folder for the daily backups (default `/data/backups`), e.g. another volume or a NAS. |
 | `BACKUP_WEBDAV_URL` | no       | WebDAV folder each daily backup is copied to (Nextcloud, a NAS…).           |
 | `BACKUP_WEBDAV_USER` / `BACKUP_WEBDAV_PASSWORD` | no | Credentials for the WebDAV folder.                     |
+| `BACKUP_ENCRYPTION_KEY` | no      | Passphrase (16+ characters) to encrypt the copies sent to WebDAV (AES-256-GCM). Decrypt one with `docker exec -i -e BACKUP_ENCRYPTION_KEY='…' anotado node src/decrypt-backup.ts < file.enc > backup.json`. |
 | `TRASH_DAYS`        | no       | Days notes stay in the trash before being deleted (default `30`).          |
 | `ANOTADO_API_TOKEN` | no       | Token for automations (24+ characters). See [Automations](#automations).    |
 | `TRUST_PROXY`       | no       | `true` (default) behind a reverse proxy; `false` if the port is exposed directly. |

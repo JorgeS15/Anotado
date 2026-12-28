@@ -10,6 +10,7 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 - **Mudar a password na app** (Menu → Segurança e sessões). A nova fica guardada na base de dados (scrypt) e termina a sessão nos outros dispositivos. Se a esqueceres, mudar `ANOTADO_PASSWORD` no servidor volta a dar-lhe prioridade.
 - **Verificação em dois passos (TOTP)**: com ela ativa, entrar com a password pede também o código de uma app autenticadora (Google Authenticator, Aegis, 1Password…), configurada com um código QR. Cada código só serve uma vez; as passkeys não precisam dele. Mudar `ANOTADO_PASSWORD` no servidor desliga-a, para quem perder o telemóvel.
 - **Login único pelo Authelia ou Authentik**: com `AUTH_HEADER` (ex.: `Remote-User`) e o site atrás do `forward_auth` do Caddy, o Anotado abre a sessão sem pedir password. `AUTH_USERS` limita a quem.
+- **Backups remotos encriptados**: com `BACKUP_ENCRYPTION_KEY`, as cópias enviadas para o WebDAV saem encriptadas (AES-256-GCM, chave derivada com scrypt). `src/decrypt-backup.ts` decifra-as para importar.
 - **Lista de sessões** (Menu → Segurança e sessões): cada dispositivo com sessão aberta, com o browser, o sistema e o último acesso, e um botão para terminar só essa sessão. "Terminar todas as outras" passou para este ecrã.
 
 ### Changed
