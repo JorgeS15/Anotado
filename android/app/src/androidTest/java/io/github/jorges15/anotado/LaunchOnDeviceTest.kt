@@ -54,7 +54,12 @@ class LaunchOnDeviceTest {
 
     @Test
     fun opensAShortcutWithoutCrashing() {
-        launch(Intent(context, SetupActivity::class.java).putExtra(MainActivity.EXTRA_PATH, "/?new=checklist"))
+        // As the icon's shortcuts send it (res/xml/shortcuts.xml).
+        launch(
+            Intent(context, SetupActivity::class.java)
+                .setAction(Intent.ACTION_MAIN)
+                .putExtra(MainActivity.EXTRA_PATH, "/?new=checklist"),
+        )
     }
 
     @Test
