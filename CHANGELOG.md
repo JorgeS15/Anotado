@@ -3,6 +3,22 @@
 Todas as alterações relevantes do Anotado. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/)
 e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
+## [1.4.0] - 2026-12-28
+
+### Novidades no Android
+
+- **Notas offline sem browser externo.** A interface vem incluída no APK e usa o WebView do Android. Depois da primeira sincronização, podes reabrir, consultar e editar notas sem ligação.
+- **Lembretes nativos.** Recebe avisos mesmo com a app fechada e sem internet. Toca na notificação para abrir a nota.
+- **Sincronização em segundo plano.** Com rede, o WorkManager procura alterações às notas, aos lembretes e às definições partilhadas a cada 15 minutos. O Android pode adiar esta verificação. As edições locais pendentes são enviadas quando abres a app com ligação.
+- **Bloqueio opcional** com biometria ou código do dispositivo. Em **Menu → Definições Android** podes gerir o bloqueio, as notificações, os alarmes exatos e a sincronização em segundo plano.
+- O botão Voltar fecha primeiro os menus, diálogos e o editor. As ligações externas abrem na aplicação escolhida pelo Android.
+
+### Antes de atualizar
+
+Sincroniza as alterações pendentes no browser ou no APK experimental antes de mudar para a app oficial. Cada instalação tem armazenamento próprio. Mantém o WebView atualizado, usa o endereço HTTPS na raiz do domínio e inicia sessão com ligação à internet.
+
+Se usas o APK experimental **Anotado Offline**, mantém-no instalado até confirmares que todas as notas aparecem na app oficial. As novas versões da interface Android são distribuídas através do APK.
+
 ## [1.3.1] - 2026-12-28
 
 ### Added
