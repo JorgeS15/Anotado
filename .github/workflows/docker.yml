@@ -157,8 +157,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Android 14 and Android 17.
-        api-level: ['34', '36', '37.2']
+        # Android 14 and 16. The Android 17 images (37.0, 37.2) don't settle on the runner: the user's
+        # encrypted storage never unlocks and system services restart, so no app can be tested there yet.
+        api-level: ['34', '36']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v4
