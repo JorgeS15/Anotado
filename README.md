@@ -81,6 +81,7 @@ docker compose up -d
 | `VAPID_SUBJECT`    | não         | Contacto enviado aos serviços de notificações (`mailto:…` ou `https://…`). |
 | `UPDATE_CHECK`     | não         | `false` para não verificar uma vez por dia se há uma versão nova no GitHub.  |
 | `ANDROID_CERT_FINGERPRINTS` | não | Impressões digitais SHA-256 (separadas por vírgulas) de outras compilações da app Android, além da oficial. |
+| `LOG_LEVEL`        | não         | Detalhe dos logs (`docker logs anotado`): `error`, `warn`, `info` (por omissão: arranque, cada pedido à API, logins e erros) ou `debug` (também ficheiros estáticos e health checks). |
 | `TZ`               | não         | Fuso horário.                                                                |
 
 Os dados ficam em `/data/anotado.db` (SQLite). Todos os dias é escrito um backup em

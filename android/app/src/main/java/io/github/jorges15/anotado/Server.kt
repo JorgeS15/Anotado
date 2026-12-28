@@ -1,7 +1,6 @@
 package io.github.jorges15.anotado
 
 import android.content.Context
-import android.net.Uri
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -18,17 +17,7 @@ object Server {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, url).apply()
     }
 
-    /** "notas.exemplo.pt" or "https://notas.exemplo.pt/" become "https://notas.exemplo.pt". */
-    fun normalize(input: String): String? {
-        var text = input.trim().trimEnd('/')
-        if (text.isEmpty()) return null
-        if (!text.contains("://")) text = "https://$text"
-        val uri = Uri.parse(text)
-        if (uri.scheme != "https" || uri.host.isNullOrEmpty()) return null
-        val port = if (uri.port != -1) ":${uri.port}" else ""
-        val path = uri.path?.trimEnd('/') ?: ""
-        return "https://${uri.host}$port$path"
-    }
+    fun normalize(input: String): String? = Launch.normalize(input)
 
     /** True if the address answers like an Anotado server. Runs on a background thread. */
     fun check(url: String): Boolean = try {

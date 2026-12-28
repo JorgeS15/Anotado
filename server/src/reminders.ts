@@ -1,6 +1,9 @@
 import type { Store } from './db.ts';
 import type { Note } from './notes.ts';
 import { sendPush, type VapidKeys } from './webpush.ts';
+import { createLogger } from './log.ts';
+
+const log = createLogger();
 
 export interface PushConfig {
   keys: VapidKeys;
@@ -50,7 +53,8 @@ export async function sendDueReminders(
     // Mark first, so a slow or failing push service never sends the same reminder twice.
     store.markReminded(note.id, note.reminder_at!);
     onsent(note);
-    if (push) await notifyAll(store, push, reminderPayload(note));
+    const sent = push ? await notifyAll(store, push, reminderPayload(note)) : 0;
+    log.info('reminder sent', { note: note.id.slice(0, 8), devices: sent });
   }
   return due.length;
 }

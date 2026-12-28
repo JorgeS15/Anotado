@@ -10,6 +10,9 @@ import { MIN_BACKUP_KEY } from './backup-crypto.ts';
 import { WebDavUploader } from './remote.ts';
 import { generateVapidKeys, type VapidKeys } from './webpush.ts';
 import { UpdateChecker } from './updates.ts';
+import { createLogger } from './log.ts';
+
+const log = createLogger();
 
 const port = Number(process.env.PORT ?? 4008);
 const dataDir = resolve(process.env.DATA_DIR ?? './data');
@@ -31,7 +34,7 @@ const androidFingerprints = [
 const authHeader = process.env.AUTH_HEADER?.trim() || undefined;
 const authUsers = (process.env.AUTH_USERS ?? '').split(',').map((u) => u.trim()).filter(Boolean);
 if (authHeader && !trustProxy) {
-  console.warn('AUTH_HEADER is ignored because TRUST_PROXY is off.');
+  log.warn('AUTH_HEADER is ignored because TRUST_PROXY is off.');
 }
 const updateCheck = !/^(0|false|no)$/i.test(process.env.UPDATE_CHECK ?? 'true');
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
@@ -48,7 +51,7 @@ if (password === EXAMPLE_PASSWORD) {
   process.exit(1);
 }
 if (password.length < 8) {
-  console.warn('ANOTADO_PASSWORD is shorter than 8 characters. Consider a longer password.');
+  log.warn('ANOTADO_PASSWORD is shorter than 8 characters. Consider a longer password.');
 }
 
 if (!(trashDays >= 1)) {
@@ -112,6 +115,7 @@ const { app, broadcast } = createApp({
   androidFingerprints,
   authHeader,
   authUsers,
+  logger: log,
 });
 
 const purge = () => {
@@ -127,7 +131,7 @@ const reminders = async () => {
   try {
     await sendDueReminders(store, push, (note) => broadcast({ type: 'reminder', id: note.id }));
   } catch (err) {
-    console.error('Reminders failed:', err);
+    log.error('reminders failed', { error: err });
   } finally {
     sending = false;
   }
@@ -139,24 +143,37 @@ const backup = () => {
   if (!(backupKeep > 0)) return;
   try {
     const file = dailyBackup(store, backupDir, backupKeep);
-    if (file) console.log(`Backup written: ${file}`);
+    if (file) log.info('backup written', { file });
     // Send the newest backup to WebDAV; a failed upload is retried on the next hourly run.
     const latest = listBackups(backupDir)[0];
     if (remote && latest && remote.pending(latest.name)) {
       void remote.upload(resolve(backupDir, latest.name)).then((ok) => {
-        if (ok) console.log(`Backup copied to ${remote.status.target}`);
-        else console.error(`Backup copy to ${remote.status.target} failed: ${remote.status.last_error?.message}`);
+        if (ok) log.info('backup copied', { to: remote.status.target, encrypted: remote.status.encrypted });
+        else log.error('backup copy failed', { to: remote.status.target, reason: remote.status.last_error?.message });
       });
     }
   } catch (err) {
-    console.error('Backup failed:', err);
+    log.error('backup failed', { error: err });
   }
 };
 backup();
 setInterval(backup, 60 * 60 * 1000).unref();
 
 const server = serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`Anotado ${version} listening on http://0.0.0.0:${info.port}`);
+  log.info(`Anotado ${version} listening on http://0.0.0.0:${info.port}`);
+  // What is set up, without secrets: the first thing to look at when something does not work.
+  log.info('configuration', {
+    data: dataDir,
+    log_level: process.env.LOG_LEVEL ?? 'info',
+    trust_proxy: trustProxy,
+    trash_days: trashDays,
+    backups: backupKeep > 0 ? `${backupDir} (keep ${backupKeep})` : 'off',
+    webdav: remote ? `${remote.status.target}${remote.status.encrypted ? ' (encrypted)' : ''}` : 'off',
+    api_token: apiToken ? 'on' : 'off',
+    sso: authHeader ? `${authHeader}${authUsers.length ? ` (${authUsers.join(',')})` : ''}` : 'off',
+    android_fingerprints: androidFingerprints.length,
+    update_check: updateCheck,
+  });
 });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

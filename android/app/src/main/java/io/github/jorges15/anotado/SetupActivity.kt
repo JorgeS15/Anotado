@@ -3,7 +3,6 @@ package io.github.jorges15.anotado
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.os.Bundle
 import android.text.InputType
 import android.util.TypedValue
@@ -27,6 +26,11 @@ class SetupActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The app crashed last time: show why, instead of opening the server and crashing again.
+        Crashes.last(this)?.let {
+            showCrash(it)
+            return
+        }
         val server = Server.get(this)
         // Shortcut extras are strings ("true"); other callers may send a boolean.
         val change = intent.getStringExtra(EXTRA_CHANGE) == "true" || intent.getBooleanExtra(EXTRA_CHANGE, false)
@@ -38,15 +42,12 @@ class SetupActivity : Activity() {
     }
 
     /** Where in the web app this launch should go. */
-    private fun pathFor(intent: Intent): String {
-        intent.getStringExtra(MainActivity.EXTRA_PATH)?.let { return it }
-        if (intent.action == Intent.ACTION_SEND) {
-            val title = intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""
-            val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
-            return "/share?title=${Uri.encode(title)}&text=${Uri.encode(text)}"
-        }
-        return "/"
-    }
+    private fun pathFor(intent: Intent): String = Launch.pathFor(
+        intent.getStringExtra(MainActivity.EXTRA_PATH),
+        intent.action == Intent.ACTION_SEND,
+        intent.getStringExtra(Intent.EXTRA_SUBJECT),
+        intent.getStringExtra(Intent.EXTRA_TEXT),
+    )
 
     private fun open(path: String) {
         startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PATH, path))
@@ -95,6 +96,52 @@ class SetupActivity : Activity() {
             setOnClickListener { submit() }
         }
         layout.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        setContentView(layout)
+    }
+
+    private fun showCrash(report: String) {
+        val layout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(56), dp(24), dp(24))
+            setBackgroundColor(getColor(R.color.background))
+        }
+        layout.addView(TextView(this).apply {
+            text = getString(R.string.crash_title)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTextColor(getColor(R.color.text))
+        })
+        layout.addView(TextView(this).apply {
+            text = getString(R.string.crash_explanation)
+            setTextColor(getColor(R.color.text_secondary))
+            setPadding(0, dp(8), 0, dp(12))
+        })
+        val details = TextView(this).apply {
+            text = report
+            setTextIsSelectable(true)
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setTextColor(getColor(R.color.text))
+        }
+        layout.addView(
+            android.widget.ScrollView(this).apply { addView(details) },
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f),
+        )
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        buttons.addView(Button(this).apply {
+            text = getString(R.string.crash_share)
+            setOnClickListener {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
+                startActivity(Intent.createChooser(send, null))
+            }
+        })
+        buttons.addView(Button(this).apply {
+            text = getString(R.string.crash_continue)
+            setOnClickListener {
+                Crashes.clear(this@SetupActivity)
+                recreate()
+            }
+        })
+        layout.addView(buttons)
         setContentView(layout)
     }
 

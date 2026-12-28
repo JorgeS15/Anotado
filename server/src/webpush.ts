@@ -1,3 +1,4 @@
+import { createLogger } from './log.ts';
 import { createECDH, createPrivateKey, hkdfSync, randomBytes, sign, createCipheriv, type KeyObject } from 'node:crypto';
 
 /**
@@ -78,6 +79,8 @@ export function encryptPayload(
   return Buffer.concat([header, asPublic, body]);
 }
 
+const log = createLogger();
+
 export type SendResult = 'sent' | 'gone' | 'failed';
 
 /** Sends one notification. "gone" means the subscription expired and should be forgotten. */
@@ -103,12 +106,12 @@ export async function sendPush(
     });
     if (res.status === 404 || res.status === 410) return 'gone';
     if (!res.ok) {
-      console.error(`Push failed: HTTP ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
+      log.warn('push failed', { status: res.status, service: new URL(subscription.endpoint).host, body: (await res.text().catch(() => '')).slice(0, 200) });
       return 'failed';
     }
     return 'sent';
   } catch (err) {
-    console.error('Push failed:', err instanceof Error ? err.message : err);
+    log.warn('push failed', { service: new URL(subscription.endpoint).host, reason: err instanceof Error ? err.message : String(err) });
     return 'failed';
   }
 }
