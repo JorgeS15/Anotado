@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Anotado</string>
+    <string name="setup_explanation">Enter the address of your Anotado server.</string>
+    <string name="setup_hint">notes.example.com</string>
+    <string name="setup_button">Open</string>
+    <string name="setup_checking">Checking…</string>
+    <string name="setup_invalid">Enter an https:// address, e.g. notes.example.com.</string>
+    <string name="setup_unreachable">No Anotado server answered at this address. Check it and your connection.</string>
+    <string name="shortcut_note">New note</string>
+    <string name="shortcut_checklist">New checklist</string>
+    <string name="shortcut_server">Change server</string>
+</resources>
