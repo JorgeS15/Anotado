@@ -3,6 +3,18 @@
 Todas as alterações relevantes do Anotado. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/)
 e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
+## [1.3.0] - 2026-12-28
+
+### Added
+- **Entrar com passkey**: impressão digital, rosto ou PIN do telemóvel, sem escrever a password (Menu → Segurança e sessões → Criar passkey). A password continua a funcionar. Verificado no servidor com o `node:crypto`, sem dependências novas.
+- **Lista de sessões** (Menu → Segurança e sessões): cada dispositivo com sessão aberta, com o browser, o sistema e o último acesso, e um botão para terminar só essa sessão. "Terminar todas as outras" passou para este ecrã.
+
+### Changed
+- As sessões passam a ficar registadas na base de dados. As cookies de versões anteriores continuam válidas e são trocadas por uma sessão registada da próxima vez que a app abre, por isso ninguém tem de voltar a entrar.
+
+### Fixed
+- O CI já não falha quando dois merges seguidos tentam criar a mesma release; a release existente recebe o APK. Correr o workflow à mão no `main` volta a publicar a versão atual (por exemplo, para anexar o APK depois de criar a chave de assinatura).
+
 ## [1.2.0] - 2026-11-26
 
 ### Added

@@ -31,7 +31,7 @@ Notas simples e coloridas, ao estilo do ColorNote, para usar no PC e no telemóv
 - **Automações**: com um token de API, o Home Assistant, os Atalhos do iPhone ou o Tasker podem
   criar notas e acrescentar itens a uma lista ([guia](docs/automacoes.md))
 - Avisa quando há uma versão nova
-- Um só utilizador, protegido por password
+- Um só utilizador, protegido por password ou **passkey** (impressão digital ou rosto), com a lista das sessões abertas
 
 O que vem a seguir está no [ROADMAP](ROADMAP.md).
 

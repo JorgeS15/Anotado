@@ -27,10 +27,10 @@ CI de volta ao `ubuntu-latest` e o `App.svelte` dividido em componentes. Detalhe
 
 ## 1.3 — Segurança e conta
 
+Feitos na 1.3.0: entrar com passkey e lista de sessões.
+
 | # | O quê | Porquê | Esforço |
 |---|---|---|---|
-| 4 | **Entrar com passkey** (impressão digital, rosto ou PIN do telemóvel) | Mais rápido no telemóvel e imune a phishing. A password continua como alternativa. | M |
-| 5 | **Lista de sessões** | Ver os dispositivos com sessão aberta (nome, último acesso) e terminar um de cada vez. Hoje só dá para terminar todos os outros. | P |
 | 6 | **Mudar a password a partir da app** | Hoje só se muda na variável de ambiente, o que obriga a reiniciar o servidor. | P–M |
 | 7 | **Verificação em dois passos (TOTP)** | Um código de uma app autenticadora além da password, para quem não use passkeys. | P |
 | 8 | **Entrar pelo Authelia ou Authentik** | Para quem já tem um login único à frente do Caddy: o Anotado confia no utilizador que o proxy indica. | P |

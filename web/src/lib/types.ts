@@ -118,3 +118,21 @@ export interface ServerStatus {
 }
 
 export type FontSize = 'small' | 'normal' | 'large';
+
+export interface SessionInfo {
+  id: string;
+  created_at: number;
+  last_seen: number;
+  user_agent: string;
+  /** The session of this device. */
+  current: boolean;
+}
+
+export interface PasskeyInfo {
+  id: string;
+  name: string;
+  alg: number;
+  sign_count: number;
+  created_at: number;
+  last_used: number | null;
+}

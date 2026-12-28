@@ -1,5 +1,6 @@
 <script lang="ts">
   import { t } from '../lib/i18n';
+  import { passkeysSupported } from '../lib/passkeys';
   import { store } from '../lib/store.svelte';
 
   let password = $state('');
@@ -13,6 +14,15 @@
     error = (await store.login(password)) ?? '';
     busy = false;
     if (error) password = '';
+  }
+
+  const canUsePasskey = passkeysSupported();
+
+  async function passkey() {
+    if (busy) return;
+    busy = true;
+    error = (await store.loginWithPasskey()) ?? '';
+    busy = false;
   }
 </script>
 
@@ -31,6 +41,9 @@
       bind:value={password} />
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="btn" type="submit" disabled={busy}>{busy ? t('A entrar…') : t('Entrar')}</button>
+    {#if canUsePasskey && store.passkeysAvailable}
+      <button class="btn ghost passkey" type="button" disabled={busy} onclick={passkey}>{t('Entrar com passkey')}</button>
+    {/if}
   </form>
 </main>
 

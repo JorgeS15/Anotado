@@ -33,7 +33,7 @@ Self-hosted with Docker, single user, works offline. The interface is in English
 - **Automations**: with an API token, Home Assistant, iPhone Shortcuts or Tasker can create notes and add items to a list
 - Tells you when a new version is available
 - Light and dark mode
-- One user, protected by a password
+- One user, protected by a password or a **passkey** (fingerprint or face), with a list of open sessions
 
 What comes next is in the [ROADMAP](ROADMAP.md) (in Portuguese).
 

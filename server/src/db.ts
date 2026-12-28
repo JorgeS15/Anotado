@@ -2,6 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
+import type { SessionRecord, SessionStore } from './auth.ts';
+import type { PasskeyRecord, PasskeyStore } from './passkeys.ts';
 import type { Note } from './notes.ts';
 
 interface NoteRow {
@@ -77,7 +79,7 @@ export function sameContent(a: Note, b: Note): boolean {
   );
 }
 
-export class Store {
+export class Store implements SessionStore, PasskeyStore {
   private db: DatabaseSync;
 
   constructor(file: string) {
@@ -120,6 +122,22 @@ export class Store {
       this.db.exec('ALTER TABLE notes ADD COLUMN reminder_at INTEGER; ALTER TABLE notes ADD COLUMN reminded_at INTEGER;');
     }
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        created_at INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        cookie_at INTEGER NOT NULL,
+        user_agent TEXT NOT NULL DEFAULT ''
+      );
+      CREATE TABLE IF NOT EXISTS passkeys (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        public_key TEXT NOT NULL,
+        alg INTEGER NOT NULL,
+        sign_count INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        last_used INTEGER
+      );
       CREATE TABLE IF NOT EXISTS push_subscriptions (
         endpoint TEXT PRIMARY KEY,
         p256dh TEXT NOT NULL,
@@ -271,6 +289,59 @@ export class Store {
 
   removeSubscription(endpoint: string) {
     this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
+  }
+
+  // --- Sessions --------------------------------------------------------------
+
+  insertSession(session: SessionRecord) {
+    this.db
+      .prepare('INSERT INTO sessions (id, created_at, last_seen, cookie_at, user_agent) VALUES (?, ?, ?, ?, ?)')
+      .run(session.id, session.created_at, session.last_seen, session.cookie_at, session.user_agent);
+  }
+
+  getSession(id: string): SessionRecord | undefined {
+    return this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as unknown as SessionRecord | undefined;
+  }
+
+  touchSession(id: string, fields: Partial<Pick<SessionRecord, 'last_seen' | 'cookie_at'>>) {
+    if (fields.last_seen !== undefined) this.db.prepare('UPDATE sessions SET last_seen = ? WHERE id = ?').run(fields.last_seen, id);
+    if (fields.cookie_at !== undefined) this.db.prepare('UPDATE sessions SET cookie_at = ? WHERE id = ?').run(fields.cookie_at, id);
+  }
+
+  deleteSession(id: string): boolean {
+    return this.db.prepare('DELETE FROM sessions WHERE id = ?').run(id).changes > 0;
+  }
+
+  deleteSessionsExcept(id: string | null): number {
+    return Number(this.db.prepare('DELETE FROM sessions WHERE id IS NOT ?').run(id).changes);
+  }
+
+  listSessions(): SessionRecord[] {
+    return this.db.prepare('SELECT * FROM sessions ORDER BY last_seen DESC').all() as unknown as SessionRecord[];
+  }
+
+  // --- Passkeys --------------------------------------------------------------
+
+  insertPasskey(p: PasskeyRecord) {
+    this.db
+      .prepare('INSERT INTO passkeys (id, name, public_key, alg, sign_count, created_at, last_used) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(p.id, p.name, p.public_key, p.alg, p.sign_count, p.created_at, p.last_used);
+  }
+
+  getPasskey(id: string): PasskeyRecord | undefined {
+    return this.db.prepare('SELECT * FROM passkeys WHERE id = ?').get(id) as unknown as PasskeyRecord | undefined;
+  }
+
+  listPasskeys(): PasskeyRecord[] {
+    return this.db.prepare('SELECT * FROM passkeys ORDER BY created_at').all() as unknown as PasskeyRecord[];
+  }
+
+  updatePasskeyUse(id: string, signCount: number, at: number) {
+    this.db.prepare('UPDATE passkeys SET sign_count = ?, last_used = ? WHERE id = ?').run(signCount, at, id);
+  }
+
+  deletePasskey(id: string): boolean {
+    return this.db.prepare('DELETE FROM passkeys WHERE id = ?').run(id).changes > 0;
   }
 
   // --- History ---------------------------------------------------------------

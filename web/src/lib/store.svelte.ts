@@ -1,7 +1,8 @@
 import { t, tn } from './i18n';
+import { PasskeyCancelled, loginWithPasskey } from './passkeys';
 import { createStore, del, delMany, entries, set, setMany, values } from 'idb-keyval';
 import { clientId, now, syncClock } from './clock';
-import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVersion, type ServerStatus, type Settings, type UpdateInfo } from './types';
+import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVersion, type PasskeyInfo, type ServerStatus, type SessionInfo, type Settings, type UpdateInfo } from './types';
 
 /**
  * Offline-first note store.
@@ -114,6 +115,8 @@ class NoteStore {
   trashDays = $state(30);
   /** A newer release the server knows about. */
   newVersion = $state<UpdateInfo | null>(null);
+  /** The server has at least one passkey, so the login screen offers it. */
+  passkeysAvailable = $state(false);
   /** Called when the server says a reminder is due, so an open app can show it. */
   onreminder: ((id: string) => void) | undefined;
 
@@ -161,9 +164,14 @@ class NoteStore {
   async checkSession() {
     try {
       const sentAt = Date.now();
-      const session = await api<{ authenticated: boolean; now: number; trash_days?: number; update?: UpdateInfo | null }>(
-        '/api/session',
-      );
+      const session = await api<{
+        authenticated: boolean;
+        now: number;
+        passkeys?: boolean;
+        trash_days?: number;
+        update?: UpdateInfo | null;
+      }>('/api/session');
+      this.passkeysAvailable = session.passkeys === true;
       const { authenticated, now: serverNow } = session;
       syncClock(serverNow, sentAt, Date.now());
       if (session.trash_days) this.trashDays = session.trash_days;
@@ -195,6 +203,35 @@ class NoteStore {
     } catch {
       return t('Sem ligação ao servidor.');
     }
+  }
+
+  /** Signs in with a passkey. Returns an error to show, or null (also when the user gave up). */
+  async loginWithPasskey(): Promise<string | null> {
+    try {
+      await loginWithPasskey();
+    } catch (err) {
+      if (err instanceof PasskeyCancelled) return null;
+      return err instanceof TypeError ? t('Sem ligação ao servidor.') : t('Não foi possível entrar com esta passkey.');
+    }
+    this.online = true;
+    this.setAuth(true);
+    return null;
+  }
+
+  async sessions(): Promise<SessionInfo[]> {
+    return (await api<{ sessions: SessionInfo[] }>('/api/sessions')).sessions;
+  }
+
+  async endSession(id: string): Promise<void> {
+    await api(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  async passkeys(): Promise<PasskeyInfo[]> {
+    return (await api<{ passkeys: PasskeyInfo[] }>('/api/passkeys')).passkeys;
+  }
+
+  async removePasskey(id: string): Promise<void> {
+    await api(`/api/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
   async logout() {

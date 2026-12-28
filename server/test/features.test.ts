@@ -175,9 +175,10 @@ test('signing out other devices revokes their sessions but keeps this one and th
   const pc = await loginCookie();
   const res = await call('/api/logout-others', { method: 'POST', headers: { cookie: pc } });
   assert.equal(res.status, 200);
-  const renewed = res.headers.get('set-cookie')!.split(';')[0];
+  // This device keeps its session (no new cookie needed).
+  assert.equal(res.headers.get('set-cookie'), null);
   assert.equal((await call('/api/notes', { headers: { cookie: phone } })).status, 401);
-  assert.equal((await call('/api/notes', { headers: { cookie: renewed } })).status, 200);
+  assert.equal((await call('/api/notes', { headers: { cookie: pc } })).status, 200);
   assert.equal((await call('/api/notes', { headers: bearer })).status, 200);
   assert.equal(store.getMeta('session_epoch'), '1');
 });
@@ -191,4 +192,38 @@ test('serves the Android asset links only when a fingerprint is configured', asy
   assert.equal(statement.target.package_name, 'io.github.jorges15.anotado');
   assert.deepEqual(statement.target.sha256_cert_fingerprints, [fingerprint]);
   assert.equal((await setup().call('/.well-known/assetlinks.json')).status, 404);
+});
+
+test('lists the open sessions and signs out one device', async () => {
+  const { call, json } = setup();
+  const login = async (ua: string) =>
+    (await json('/api/login', 'POST', { password: 'pw' }, { 'user-agent': ua })).headers.get('set-cookie')!.split(';')[0];
+  const phone = await login('Mozilla/5.0 (Linux; Android 15) Chrome/140');
+  const pc = await login('Mozilla/5.0 (Windows NT 10.0) Firefox/140');
+
+  const { sessions } = await (await call('/api/sessions', { headers: { cookie: pc } })).json();
+  assert.equal(sessions.length, 2);
+  const mine = sessions.find((s: { current: boolean }) => s.current);
+  const other = sessions.find((s: { current: boolean }) => !s.current);
+  assert.match(mine.user_agent, /Windows/);
+  assert.match(other.user_agent, /Android/);
+
+  assert.equal((await call(`/api/sessions/${other.id}`, { method: 'DELETE', headers: { cookie: pc } })).status, 200);
+  assert.equal((await call('/api/notes', { headers: { cookie: phone } })).status, 401);
+  assert.equal((await call('/api/notes', { headers: { cookie: pc } })).status, 200);
+  assert.equal((await call(`/api/sessions/${other.id}`, { method: 'DELETE', headers: { cookie: pc } })).status, 404);
+
+  // Signing out this device from the list clears its cookie.
+  const self = await call(`/api/sessions/${mine.id}`, { method: 'DELETE', headers: { cookie: pc } });
+  assert.match(self.headers.get('set-cookie') ?? '', /anotado_session=;/);
+  assert.equal((await call('/api/notes', { headers: { cookie: pc } })).status, 401);
+});
+
+test('logging out removes the session from the list', async () => {
+  const { call, json, store } = setup();
+  const cookie = (await json('/api/login', 'POST', { password: 'pw' })).headers.get('set-cookie')!.split(';')[0];
+  assert.equal(store.listSessions().length, 1);
+  await call('/api/logout', { method: 'POST', headers: { cookie } });
+  assert.equal(store.listSessions().length, 0);
+  assert.equal((await call('/api/notes', { headers: { cookie } })).status, 401);
 });

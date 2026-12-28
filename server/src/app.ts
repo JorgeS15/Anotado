@@ -20,6 +20,7 @@ import {
   type Note,
   type Settings,
 } from './notes.ts';
+import { PasskeyError, Passkeys } from './passkeys.ts';
 import { notifyAll, type PushConfig } from './reminders.ts';
 import type { WebDavUploader } from './remote.ts';
 import type { UpdateChecker } from './updates.ts';
@@ -79,7 +80,8 @@ export function createApp({
   androidFingerprints = [],
 }: AppOptions) {
   const app = new Hono();
-  const sessions = new Sessions(secret, password, Number(store.getMeta('session_epoch') ?? 0) || 0);
+  const passkeys = new Passkeys(store);
+  const sessions = new Sessions(secret, password, store, Number(store.getMeta('session_epoch') ?? 0) || 0);
   const limiter = new LoginLimiter();
   const listeners = new Set<(event: ServerEvent) => void>();
 
@@ -108,7 +110,9 @@ export function createApp({
     c.req.header('x-forwarded-proto') === 'https' || new URL(c.req.url).protocol === 'https:';
 
   app.onError((err, c) => {
-    if (err instanceof ValidationError || err instanceof ColorNoteError) return c.json({ error: err.message }, 400);
+    if (err instanceof ValidationError || err instanceof ColorNoteError || err instanceof PasskeyError) {
+      return c.json({ error: err.message }, 400);
+    }
     if (err instanceof SyntaxError) return c.json({ error: 'invalid JSON' }, 400);
     console.error(err);
     return c.json({ error: 'internal error' }, 500);
@@ -124,8 +128,8 @@ export function createApp({
 
   app.get('/api/health', (c) => c.json({ ok: true, version }));
 
-  const issueSession = (c: Context) =>
-    setCookie(c, SESSION_COOKIE, sessions.create(), {
+  const sendCookie = (c: Context, token: string) =>
+    setCookie(c, SESSION_COOKIE, token, {
       httpOnly: true,
       secure: isHttps(c),
       sameSite: 'Lax',
@@ -133,15 +137,33 @@ export function createApp({
       maxAge: SESSION_MAX_AGE,
     });
 
-  // Called whenever the app opens: renews the session of devices that keep using it.
+  const issueSession = (c: Context) => sendCookie(c, sessions.create(c.req.header('user-agent') ?? ''));
+
+  /** This app's address as the browser sees it (behind Caddy too): what passkeys are bound to. */
+  const originOf = (c: Context) => {
+    const forwarded = trustProxy ? c.req.header('x-forwarded-host') : undefined;
+    const host = forwarded ?? c.req.header('host') ?? new URL(c.req.url).host;
+    return `${isHttps(c) ? 'https' : 'http'}://${host}`;
+  };
+
+  /** The session of this request's cookie, if it is valid. */
+  const currentSession = (c: Context) => sessions.verify(getCookie(c, SESSION_COOKIE));
+
+  // Called whenever the app opens: renews the session of devices that keep using it, and
+  // swaps cookies from before 1.3 for recorded sessions.
   app.get('/api/session', (c) => {
-    const token = getCookie(c, SESSION_COOKIE);
-    const authenticated = sessions.verify(token);
-    if (sessions.needsRenewal(token)) issueSession(c);
+    const verified = currentSession(c);
+    const authenticated = verified !== null;
+    if (sessions.needsCookie(verified)) {
+      if (verified!.kind === 'legacy') issueSession(c);
+      else sendCookie(c, sessions.renew(verified!.session));
+    }
     return c.json({
       authenticated,
       now: Date.now(),
       version,
+      // Lets the login screen offer "Entrar com passkey" only when one exists.
+      passkeys: passkeys.any,
       ...(authenticated && { trash_days: trashDays, update: updates?.available() ?? null }),
     });
   });
@@ -162,7 +184,28 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  app.post('/api/passkeys/login/options', (c) => c.json(passkeys.loginOptions(originOf(c))));
+
+  app.post('/api/passkeys/login', async (c) => {
+    const key = clientKey(c);
+    if (limiter.blocked(key)) {
+      return c.json({ error: 'Demasiadas tentativas. Tenta novamente mais tarde.' }, 429);
+    }
+    try {
+      passkeys.login(await c.req.json(), originOf(c));
+    } catch (err) {
+      if (!(err instanceof PasskeyError || err instanceof ValidationError)) throw err;
+      limiter.fail(key);
+      return c.json({ error: 'Não foi possível entrar com esta passkey.' }, 401);
+    }
+    limiter.reset(key);
+    issueSession(c);
+    return c.json({ ok: true });
+  });
+
   app.post('/api/logout', (c) => {
+    const verified = currentSession(c);
+    if (verified?.kind === 'session') sessions.revoke(verified.session.id);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
     return c.json({ ok: true });
   });
@@ -176,7 +219,7 @@ export function createApp({
   };
 
   app.use('/api/*', async (c, next) => {
-    if (!sessions.verify(getCookie(c, SESSION_COOKIE)) && !tokenMatches(c)) {
+    if (!currentSession(c) && !tokenMatches(c)) {
       return c.json({ error: 'unauthorized' }, 401);
     }
     await next();
@@ -184,10 +227,51 @@ export function createApp({
 
   /** Signs out every other device: their sessions stop working; this one gets a new session. */
   app.post('/api/logout-others', (c) => {
+    const verified = currentSession(c);
+    const keep = verified?.kind === 'session' ? verified.session.id : null;
     const epoch = (Number(store.getMeta('session_epoch') ?? 0) || 0) + 1;
     store.setMeta('session_epoch', String(epoch));
-    sessions.setEpoch(epoch);
-    issueSession(c);
+    sessions.revokeOthers(keep, epoch);
+    // An old-style cookie was just invalidated too: give this device a recorded session.
+    if (!keep) issueSession(c);
+    broadcast({ type: 'sessions' });
+    return c.json({ ok: true });
+  });
+
+  // --- Passkeys (managed by a signed-in device) ---------------------------------
+
+  app.get('/api/passkeys', (c) => c.json({ passkeys: passkeys.list() }));
+  app.post('/api/passkeys/options', (c) => c.json(passkeys.registrationOptions(originOf(c))));
+  app.post('/api/passkeys', async (c) => {
+    const { public_key: _, ...passkey } = passkeys.register(await c.req.json(), originOf(c));
+    return c.json({ passkey }, 201);
+  });
+  app.delete('/api/passkeys/:id', (c) => {
+    if (!passkeys.remove(c.req.param('id'))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  /** Devices with an open session, most recent first. */
+  app.get('/api/sessions', (c) => {
+    const verified = currentSession(c);
+    const current = verified?.kind === 'session' ? verified.session.id : null;
+    return c.json({
+      sessions: sessions.list().map((s) => ({
+        id: s.id,
+        created_at: s.created_at,
+        last_seen: s.last_seen,
+        user_agent: s.user_agent,
+        current: s.id === current,
+      })),
+    });
+  });
+
+  /** Signs out one device. */
+  app.delete('/api/sessions/:id', (c) => {
+    const id = c.req.param('id');
+    if (!sessions.revoke(id)) return c.json({ error: 'not found' }, 404);
+    const verified = currentSession(c);
+    if (verified === null) deleteCookie(c, SESSION_COOKIE, { path: '/' });
     broadcast({ type: 'sessions' });
     return c.json({ ok: true });
   });
