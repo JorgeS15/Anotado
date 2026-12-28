@@ -37,7 +37,7 @@
     onserver,
     onshortcuts,
     onlogout,
-    onlogoutothers,
+    onsecurity,
   }: {
     view: View;
     counts: { reminders: number; archive: number; trash: number };
@@ -52,7 +52,7 @@
     onserver: () => void;
     onshortcuts: () => void;
     onlogout: () => void;
-    onlogoutothers: () => void;
+    onsecurity: () => void;
   } = $props();
 
   let open = $state(false);
@@ -111,8 +111,8 @@
     <hr />
     <button class="item" onclick={() => (close(), onshortcuts())}><Icon name="keyboard" /> {t('Atalhos de teclado')}</button>
     <button class="item" onclick={() => (close(), onlogout())}><Icon name="logout" /> {t('Terminar sessão')}</button>
-    <button class="item" onclick={() => (close(), onlogoutothers())}>
-      <Icon name="logout" /> {t('Terminar sessão nos outros dispositivos')}
+    <button class="item" onclick={() => (close(), onsecurity())}>
+      <Icon name="shield" /> {t('Segurança e sessões')}
     </button>
     {#if store.newVersion}
       <a class="item new-version" href={store.newVersion.url} target="_blank" rel="noopener noreferrer">

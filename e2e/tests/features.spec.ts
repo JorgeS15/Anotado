@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { API_TOKEN } from '../playwright.config';
-import { card, login, newDevice } from './helpers';
+import { PASSWORD, card, login, newDevice, totpCode } from './helpers';
 
 async function createChecklist(page: import('@playwright/test').Page, title: string, items: string[]) {
   await page.click('.fab-btn');
@@ -249,7 +249,9 @@ test('signing out the other devices sends them to the login screen', async ({ pa
   const phone = await newDevice(browser);
   page.once('dialog', (d) => d.accept());
   await page.click('[aria-label="Menu"]');
-  await page.click('text=Terminar sessão nos outros dispositivos');
+  await page.click('text=Segurança e sessões');
+  await expect(page.locator('.sheet li', { hasText: 'Este dispositivo' })).toHaveCount(1);
+  await page.click('.sheet >> text=Terminar todas as outras');
   await expect(page.locator('.toast')).toContainText('outros dispositivos');
   await expect(phone.page.locator('#password')).toBeVisible({ timeout: 20_000 });
   // This device keeps working.
@@ -322,4 +324,119 @@ test.describe('in English', () => {
     await expect(page.locator('.search input')).toHaveAttribute('placeholder', 'Pesquisar');
     await expect(page.locator('html')).toHaveAttribute('lang', 'pt-PT');
   });
+});
+
+test('the security sheet lists the devices and signs out one of them', async ({ page, browser }) => {
+  await login(page);
+  const phone = await newDevice(browser);
+  await page.click('[aria-label="Menu"]');
+  await page.click('text=Segurança e sessões');
+  const others = page.locator('.sheet li', { has: page.locator('text=Último acesso') });
+  await expect(page.locator('.sheet li', { hasText: 'Este dispositivo' })).toHaveCount(1);
+  const count = await others.count();
+  expect(count).toBeGreaterThan(0);
+  await others.first().locator('text=Terminar').click();
+  await expect(page.locator('.toast')).toContainText('Sessão terminada');
+  await expect(others).toHaveCount(count - 1);
+  await phone.context.close();
+});
+
+test('creates a passkey and signs in with it', async ({ page, context, browserName }) => {
+  test.skip(browserName !== 'chromium', 'uses a virtual authenticator from the Chrome DevTools Protocol');
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+
+  await login(page);
+  await page.click('[aria-label="Menu"]');
+  await page.click('text=Segurança e sessões');
+  await page.click('.sheet >> text=Criar passkey neste dispositivo');
+  await expect(page.locator('.toast')).toContainText('Passkey criada');
+  await expect(page.locator('.sheet li', { hasText: 'Criada' })).toHaveCount(1);
+  await page.keyboard.press('Escape');
+
+  // Sign out and back in with the passkey, without the password.
+  await page.click('[aria-label="Menu"]');
+  await page.click('.panel >> text=Terminar sessão');
+  await expect(page.locator('#password')).toBeVisible();
+  await page.reload();
+  await page.click('text=Entrar com passkey');
+  await expect(page.locator('.search input')).toBeVisible();
+
+  // Remove it again, so other tests' login screens are unchanged.
+  await page.click('[aria-label="Menu"]');
+  await page.click('text=Segurança e sessões');
+  page.once('dialog', (d) => d.accept());
+  await page.click('.sheet [aria-label="Apagar passkey"]');
+  await expect(page.locator('.sheet li', { hasText: 'Criada' })).toHaveCount(0);
+});
+
+test('changes the password in the app and back', async ({ page, browser }) => {
+  await login(page);
+  const phone = await newDevice(browser);
+  const change = async (current: string, next: string) => {
+    await page.click('[aria-label="Menu"]');
+    await page.click('text=Segurança e sessões');
+    await page.click('.sheet >> text=Mudar a password');
+    await page.fill('.sheet input[placeholder="Password atual"]', current);
+    await page.fill('.sheet input[placeholder^="Password nova"]', next);
+    await page.fill('.sheet input[placeholder="Repete a password nova"]', next);
+    await page.click('.sheet button[type=submit]');
+    await expect(page.locator('.toast')).toContainText('Password mudada');
+    await page.keyboard.press('Escape');
+  };
+  await change(PASSWORD, 'password-temporaria');
+  // Other devices are signed out; this one keeps working.
+  await expect(phone.page.locator('#password')).toBeVisible({ timeout: 20_000 });
+  await page.reload();
+  await expect(page.locator('.search input')).toBeVisible();
+  await phone.page.fill('#password', PASSWORD);
+  await phone.page.click('button[type=submit]');
+  await expect(phone.page.locator('.error')).toBeVisible();
+  // Put it back for the other tests.
+  await change('password-temporaria', PASSWORD);
+  await phone.context.close();
+});
+
+test('two-step verification asks for the authenticator code at sign in', async ({ page, browser }) => {
+  await login(page);
+  await page.click('[aria-label="Menu"]');
+  await page.click('text=Segurança e sessões');
+  await page.click('.sheet >> text=Ativar verificação em dois passos');
+  await expect(page.locator('.sheet .qr svg')).toBeVisible();
+  const secret = (await page.locator('.sheet .key').textContent())!;
+  await page.fill('.sheet input[placeholder="Código de 6 dígitos"]', totpCode(secret));
+  await page.click('.sheet button[type=submit]');
+  await expect(page.locator('.toast')).toContainText('dois passos ativada');
+
+  // Another device: the password alone is not enough.
+  const context = await browser.newContext();
+  const phone = await context.newPage();
+  await phone.goto('/');
+  await phone.fill('#password', PASSWORD);
+  await phone.click('button[type=submit]');
+  await expect(phone.locator('#code')).toBeVisible();
+  await phone.fill('#code', '000000');
+  await phone.click('button[type=submit]');
+  await expect(phone.locator('.error')).toContainText('código está errado');
+  // The code used to turn it on was spent; take the next one.
+  await phone.fill('#code', totpCode(secret, 1));
+  await phone.click('button[type=submit]');
+  await expect(phone.locator('.search input')).toBeVisible();
+  await context.close();
+
+  // Turn it off again for the other tests.
+  await page.click('.sheet >> text=Desativar');
+  await page.fill('.sheet input[placeholder="Password"]', PASSWORD);
+  await page.click('.sheet button[type=submit]');
+  await expect(page.locator('.toast')).toContainText('dois passos desativada');
 });

@@ -25,16 +25,10 @@ CI de volta ao `ubuntu-latest` e o `App.svelte` dividido em componentes. Detalhe
 | 2 | **Experimentar a app Android e os lembretes num telemóvel real, e o guia do Home Assistant numa instalação real** | O APK é compilado no CI, mas ainda não foi instalado num telemóvel. As notificações foram testadas no Chromium, mas não com o serviço de push do Android ou do iPhone. Os exemplos do Home Assistant ainda não correram numa instalação. | P |
 | 3 | **Criar a chave de assinatura da app Android** | Sem os secrets `ANDROID_KEYSTORE` e `ANDROID_KEYSTORE_PASSWORD`, o CI só gera uma versão de teste, que abre com a barra de endereço do Chrome. | P |
 
-## 1.3 — Segurança e conta
+## Feito na 1.3.0 — Segurança e conta
 
-| # | O quê | Porquê | Esforço |
-|---|---|---|---|
-| 4 | **Entrar com passkey** (impressão digital, rosto ou PIN do telemóvel) | Mais rápido no telemóvel e imune a phishing. A password continua como alternativa. | M |
-| 5 | **Lista de sessões** | Ver os dispositivos com sessão aberta (nome, último acesso) e terminar um de cada vez. Hoje só dá para terminar todos os outros. | P |
-| 6 | **Mudar a password a partir da app** | Hoje só se muda na variável de ambiente, o que obriga a reiniciar o servidor. | P–M |
-| 7 | **Verificação em dois passos (TOTP)** | Um código de uma app autenticadora além da password, para quem não use passkeys. | P |
-| 8 | **Entrar pelo Authelia ou Authentik** | Para quem já tem um login único à frente do Caddy: o Anotado confia no utilizador que o proxy indica. | P |
-| 9 | **Backups remotos encriptados** | As cópias para WebDAV saem do teu servidor; encriptá-las com uma chave só tua protege-as no Nextcloud ou no NAS. | P |
+Entrar com passkey, lista de sessões, mudar a password na app, verificação em dois passos, login
+único pelo Authelia ou Authentik e backups remotos encriptados.
 
 ## 1.4 — Mais ColorNote
 

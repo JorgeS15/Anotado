@@ -175,9 +175,10 @@ test('signing out other devices revokes their sessions but keeps this one and th
   const pc = await loginCookie();
   const res = await call('/api/logout-others', { method: 'POST', headers: { cookie: pc } });
   assert.equal(res.status, 200);
-  const renewed = res.headers.get('set-cookie')!.split(';')[0];
+  // This device keeps its session (no new cookie needed).
+  assert.equal(res.headers.get('set-cookie'), null);
   assert.equal((await call('/api/notes', { headers: { cookie: phone } })).status, 401);
-  assert.equal((await call('/api/notes', { headers: { cookie: renewed } })).status, 200);
+  assert.equal((await call('/api/notes', { headers: { cookie: pc } })).status, 200);
   assert.equal((await call('/api/notes', { headers: bearer })).status, 200);
   assert.equal(store.getMeta('session_epoch'), '1');
 });
@@ -191,4 +192,127 @@ test('serves the Android asset links only when a fingerprint is configured', asy
   assert.equal(statement.target.package_name, 'io.github.jorges15.anotado');
   assert.deepEqual(statement.target.sha256_cert_fingerprints, [fingerprint]);
   assert.equal((await setup().call('/.well-known/assetlinks.json')).status, 404);
+});
+
+test('lists the open sessions and signs out one device', async () => {
+  const { call, json } = setup();
+  const login = async (ua: string) =>
+    (await json('/api/login', 'POST', { password: 'pw' }, { 'user-agent': ua })).headers.get('set-cookie')!.split(';')[0];
+  const phone = await login('Mozilla/5.0 (Linux; Android 15) Chrome/140');
+  const pc = await login('Mozilla/5.0 (Windows NT 10.0) Firefox/140');
+
+  const { sessions } = await (await call('/api/sessions', { headers: { cookie: pc } })).json();
+  assert.equal(sessions.length, 2);
+  const mine = sessions.find((s: { current: boolean }) => s.current);
+  const other = sessions.find((s: { current: boolean }) => !s.current);
+  assert.match(mine.user_agent, /Windows/);
+  assert.match(other.user_agent, /Android/);
+
+  assert.equal((await call(`/api/sessions/${other.id}`, { method: 'DELETE', headers: { cookie: pc } })).status, 200);
+  assert.equal((await call('/api/notes', { headers: { cookie: phone } })).status, 401);
+  assert.equal((await call('/api/notes', { headers: { cookie: pc } })).status, 200);
+  assert.equal((await call(`/api/sessions/${other.id}`, { method: 'DELETE', headers: { cookie: pc } })).status, 404);
+
+  // Signing out this device from the list clears its cookie.
+  const self = await call(`/api/sessions/${mine.id}`, { method: 'DELETE', headers: { cookie: pc } });
+  assert.match(self.headers.get('set-cookie') ?? '', /anotado_session=;/);
+  assert.equal((await call('/api/notes', { headers: { cookie: pc } })).status, 401);
+});
+
+test('logging out removes the session from the list', async () => {
+  const { call, json, store } = setup();
+  const cookie = (await json('/api/login', 'POST', { password: 'pw' })).headers.get('set-cookie')!.split(';')[0];
+  assert.equal(store.listSessions().length, 1);
+  await call('/api/logout', { method: 'POST', headers: { cookie } });
+  assert.equal(store.listSessions().length, 0);
+  assert.equal((await call('/api/notes', { headers: { cookie } })).status, 401);
+});
+
+test('changes the password in the app; changing ANOTADO_PASSWORD makes it win again', async () => {
+  const store = new Store(':memory:');
+  const make = (password: string) => {
+    const { app } = createApp({ store, password, secret: 'secret' });
+    const json = (path: string, body: unknown, cookie = '') =>
+      app.request(path, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', cookie } });
+    const login = async (pw: string) => {
+      const res = await json('/api/login', { password: pw });
+      return res.status === 200 ? res.headers.get('set-cookie')!.split(';')[0] : null;
+    };
+    return { app, json, login };
+  };
+  let server = make('password-do-env');
+  const pc = (await server.login('password-do-env'))!;
+  const phone = (await server.login('password-do-env'))!;
+
+  assert.equal((await server.json('/api/password', { current: 'errada', password: 'nova-password' }, pc)).status, 400);
+  assert.equal((await server.json('/api/password', { current: 'password-do-env', password: 'curta' }, pc)).status, 400);
+  const changed = await server.json('/api/password', { current: 'password-do-env', password: 'nova-password' }, pc);
+  assert.equal(changed.status, 200);
+  const renewed = changed.headers.get('set-cookie')!.split(';')[0];
+
+  // Every other device is signed out; this one has a new session.
+  assert.equal((await server.app.request('/api/notes', { headers: { cookie: phone } })).status, 401);
+  assert.equal((await server.app.request('/api/notes', { headers: { cookie: pc } })).status, 401);
+  assert.equal((await server.app.request('/api/notes', { headers: { cookie: renewed } })).status, 200);
+  assert.equal(await server.login('password-do-env'), null);
+  assert.ok(await server.login('nova-password'));
+  assert.deepEqual(await (await server.app.request('/api/password', { headers: { cookie: renewed } })).json(), { custom: true, totp: false });
+
+  // After a restart with the same ANOTADO_PASSWORD, the app password still wins.
+  server = make('password-do-env');
+  assert.ok(await server.login('nova-password'));
+  assert.equal(await server.login('password-do-env'), null);
+
+  // A new ANOTADO_PASSWORD (the way back in) wins again.
+  server = make('outra-do-env');
+  assert.ok(await server.login('outra-do-env'));
+  assert.equal(await server.login('nova-password'), null);
+});
+
+test('two-step verification: set up with a code, then required at sign in', async () => {
+  const { codeAt, stepAt } = await import('../src/totp.ts');
+  const { call, json, store } = setup();
+  const cookie = (await json('/api/login', 'POST', { password: 'pw' })).headers.get('set-cookie')!.split(';')[0];
+  const withCookie = (path: string, body: unknown) => json(path, 'POST', body, { cookie });
+
+  const { secret, uri } = await (await withCookie('/api/totp/setup', {})).json();
+  assert.match(uri, /^otpauth:\/\/totp\/Anotado%3A.+secret=/);
+  assert.equal((await withCookie('/api/totp/enable', { code: '000000' })).status, 400);
+  const now = Date.now();
+  assert.equal((await withCookie('/api/totp/enable', { code: codeAt(secret, stepAt(now)) })).status, 200);
+  assert.equal((await (await call('/api/password', { headers: { cookie } })).json()).totp, true);
+
+  // The password alone no longer signs in.
+  const noCode = await json('/api/login', 'POST', { password: 'pw' });
+  assert.equal(noCode.status, 401);
+  assert.equal((await noCode.json()).code_required, true);
+  // The code used to turn it on cannot be used again; the next one works once.
+  const next = codeAt(secret, stepAt(now) + 1);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw', code: codeAt(secret, stepAt(now)) })).status, 401);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw', code: next })).status, 200);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw', code: next })).status, 401);
+
+  assert.equal((await withCookie('/api/totp/disable', { password: 'errada' })).status, 400);
+  assert.equal((await withCookie('/api/totp/disable', { password: 'pw' })).status, 200);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw' })).status, 200);
+  assert.equal(store.getMeta('totp'), undefined);
+});
+
+test('single sign-on: a trusted proxy header opens a session, only for the allowed users', async () => {
+  const store = new Store(':memory:');
+  const { app } = createApp({ store, password: 'pw', secret: 's', authHeader: 'Remote-User', authUsers: ['jorge'] });
+  const session = (headers: Record<string, string>) => app.request('/api/session', { headers });
+
+  const signedIn = await session({ 'Remote-User': 'jorge' });
+  assert.equal((await signedIn.json()).authenticated, true);
+  const cookie = signedIn.headers.get('set-cookie')!.split(';')[0];
+  assert.equal((await app.request('/api/notes', { headers: { cookie } })).status, 200);
+  assert.equal(store.listSessions().length, 1);
+
+  assert.equal((await (await session({ 'Remote-User': 'outra' })).json()).authenticated, false);
+  assert.equal((await (await session({})).json()).authenticated, false);
+
+  // Without a trusted proxy the header is ignored: anyone could send it.
+  const direct = createApp({ store: new Store(':memory:'), password: 'pw', secret: 's', authHeader: 'Remote-User', trustProxy: false });
+  assert.equal((await (await direct.app.request('/api/session', { headers: { 'Remote-User': 'jorge' } })).json()).authenticated, false);
 });

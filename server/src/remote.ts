@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { basename } from 'node:path';
+import { encryptBackup } from './backup-crypto.ts';
 
 /**
  * Copies the daily backups to a WebDAV folder (Nextcloud, ownCloud, a NAS…),
@@ -9,6 +10,8 @@ import { basename } from 'node:path';
 export interface RemoteStatus {
   /** Where backups are sent, without credentials. */
   target: string;
+  /** Copies are encrypted with BACKUP_ENCRYPTION_KEY. */
+  encrypted: boolean;
   last_ok?: { name: string; at: number };
   last_error?: { message: string; at: number };
 }
@@ -19,9 +22,11 @@ export class WebDavUploader {
   status: RemoteStatus;
 
   private fetcher: typeof fetch;
+  private encryptionKey: string | undefined;
 
-  constructor(url: string, user?: string, password?: string, fetcher: typeof fetch = fetch) {
+  constructor(url: string, user?: string, password?: string, fetcher: typeof fetch = fetch, encryptionKey?: string) {
     this.fetcher = fetcher;
+    this.encryptionKey = encryptionKey;
     // fetch refuses URLs with credentials: take them out and send them as Basic auth.
     const parsed = new URL(url.endsWith('/') ? url : `${url}/`);
     user ||= decodeURIComponent(parsed.username) || undefined;
@@ -30,17 +35,23 @@ export class WebDavUploader {
     parsed.password = '';
     this.url = parsed.toString();
     this.auth = user ? `Basic ${Buffer.from(`${user}:${password ?? ''}`).toString('base64')}` : undefined;
-    this.status = { target: this.url };
+    this.status = { target: this.url, encrypted: Boolean(encryptionKey) };
   }
 
   /** Uploads one backup file. Never throws: the result is kept in `status`. */
   async upload(file: string, now = Date.now()): Promise<boolean> {
     const name = basename(file);
     try {
-      const res = await this.fetcher(this.url + encodeURIComponent(name), {
+      const plain = readFileSync(file);
+      const body = this.encryptionKey ? encryptBackup(plain, this.encryptionKey) : plain;
+      const remoteName = this.encryptionKey ? `${name}.enc` : name;
+      const res = await this.fetcher(this.url + encodeURIComponent(remoteName), {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', ...(this.auth && { Authorization: this.auth }) },
-        body: readFileSync(file),
+        headers: {
+          'Content-Type': this.encryptionKey ? 'application/octet-stream' : 'application/json',
+          ...(this.auth && { Authorization: this.auth }),
+        },
+        body: new Uint8Array(body),
         signal: AbortSignal.timeout(60_000),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}${res.status === 404 || res.status === 409 ? ' (a pasta existe?)' : ''}`);

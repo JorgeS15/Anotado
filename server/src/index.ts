@@ -6,6 +6,7 @@ import { generateSecret } from './auth.ts';
 import { dailyBackup, listBackups } from './backup.ts';
 import { Store } from './db.ts';
 import { sendDueReminders } from './reminders.ts';
+import { MIN_BACKUP_KEY } from './backup-crypto.ts';
 import { WebDavUploader } from './remote.ts';
 import { generateVapidKeys, type VapidKeys } from './webpush.ts';
 import { UpdateChecker } from './updates.ts';
@@ -26,6 +27,12 @@ const androidFingerprints = [
       .filter((f) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(f)),
   ),
 ];
+// Single sign-on through the reverse proxy: only with a trusted proxy in front.
+const authHeader = process.env.AUTH_HEADER?.trim() || undefined;
+const authUsers = (process.env.AUTH_USERS ?? '').split(',').map((u) => u.trim()).filter(Boolean);
+if (authHeader && !trustProxy) {
+  console.warn('AUTH_HEADER is ignored because TRUST_PROXY is off.');
+}
 const updateCheck = !/^(0|false|no)$/i.test(process.env.UPDATE_CHECK ?? 'true');
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
 
@@ -55,8 +62,19 @@ if (apiToken && (apiToken.length < 24 || apiToken === password)) {
 
 const dbFile = resolve(dataDir, 'anotado.db');
 const backupDir = resolve(process.env.BACKUP_DIR || resolve(dataDir, 'backups'));
+const backupKey = process.env.BACKUP_ENCRYPTION_KEY || undefined;
+if (backupKey && backupKey.length < MIN_BACKUP_KEY) {
+  console.error(`BACKUP_ENCRYPTION_KEY must have at least ${MIN_BACKUP_KEY} characters. Try: openssl rand -base64 24`);
+  process.exit(1);
+}
 const remote = process.env.BACKUP_WEBDAV_URL
-  ? new WebDavUploader(process.env.BACKUP_WEBDAV_URL, process.env.BACKUP_WEBDAV_USER, process.env.BACKUP_WEBDAV_PASSWORD)
+  ? new WebDavUploader(
+      process.env.BACKUP_WEBDAV_URL,
+      process.env.BACKUP_WEBDAV_USER,
+      process.env.BACKUP_WEBDAV_PASSWORD,
+      fetch,
+      backupKey,
+    )
   : undefined;
 const store = new Store(dbFile);
 
@@ -92,6 +110,8 @@ const { app, broadcast } = createApp({
   remote,
   push,
   androidFingerprints,
+  authHeader,
+  authUsers,
 });
 
 const purge = () => {

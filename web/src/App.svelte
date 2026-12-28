@@ -12,6 +12,7 @@
   import Popover from './components/Popover.svelte';
   import SelectBar from './components/SelectBar.svelte';
   import ServerStatus from './components/ServerStatus.svelte';
+  import Security from './components/Security.svelte';
   import Shortcuts from './components/Shortcuts.svelte';
   import Templates from './components/Templates.svelte';
   import { now } from './lib/clock';
@@ -63,7 +64,7 @@
   let fabOpen = $state(false);
   let searchEl = $state<HTMLInputElement>();
   let importEl = $state<HTMLInputElement>();
-  let sheet = $state<'colornote' | 'colornames' | 'server' | 'shortcuts' | 'templates' | null>(null);
+  let sheet = $state<'colornote' | 'colornames' | 'server' | 'shortcuts' | 'templates' | 'security' | null>(null);
 
   let selectMode = $state(false);
   const selected = new SvelteSet<string>();
@@ -498,7 +499,7 @@
       onserver={() => (sheet = 'server')}
       onshortcuts={() => (sheet = 'shortcuts')}
       onlogout={logout}
-      onlogoutothers={logoutOthers} />
+      onsecurity={() => (sheet = 'security')} />
     <input type="file" accept="application/json,.json" hidden bind:this={importEl} onchange={importBackup} />
   </header>
   {/if}
@@ -666,6 +667,8 @@
     <ColorNames onclose={() => (sheet = null)} {notify} />
   {:else if sheet === 'server'}
     <ServerStatus onclose={() => (sheet = null)} {notify} />
+  {:else if sheet === 'security'}
+    <Security onclose={() => (sheet = null)} {notify} onlogoutothers={logoutOthers} />
   {:else if sheet === 'templates'}
     <Templates onclose={() => (sheet = null)} {notify} />
   {:else if sheet === 'shortcuts'}

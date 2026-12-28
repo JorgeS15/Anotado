@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/app.ts';
-import { SESSION_COOKIE, Sessions } from '../src/auth.ts';
+import { LegacySessions, SESSION_COOKIE, Sessions } from '../src/auth.ts';
 import { encryptForTest } from '../src/colornote.ts';
 import { Store } from '../src/db.ts';
 import { makeNote } from './helpers.ts';
@@ -105,25 +105,37 @@ test('imports a ColorNote backup with a colour mapping', async () => {
 });
 
 test('an active session older than a day is renewed', async () => {
-  const { app } = createApp({ store: new Store(':memory:'), password: 'pw', secret: 'secret' });
-  const sessions = new Sessions('secret', 'pw');
+  const store = new Store(':memory:');
+  const { app } = createApp({ store, password: 'pw', secret: 'secret' });
+  const sessions = new Sessions('secret', 'pw', store);
   const day = 24 * 60 * 60 * 1000;
+  const cookieOf = (res: Response) => res.headers.get('set-cookie')?.split(';')[0].split('=')[1];
 
-  const fresh = await app.request('/api/session', { headers: { cookie: `${SESSION_COOKIE}=${sessions.create()}` } });
+  const fresh = await app.request('/api/session', { headers: { cookie: `${SESSION_COOKIE}=${sessions.create('UA')}` } });
   assert.equal((await fresh.json()).authenticated, true);
   assert.equal(fresh.headers.get('set-cookie'), null);
 
-  const old = await app.request('/api/session', {
-    headers: { cookie: `${SESSION_COOKIE}=${sessions.create(Date.now() - 2 * day)}` },
-  });
+  // A cookie last sent two days ago is sent again, for the same session.
+  const token = sessions.create('UA', Date.now() - 2 * day);
+  const old = await app.request('/api/session', { headers: { cookie: `${SESSION_COOKIE}=${token}` } });
   assert.equal((await old.json()).authenticated, true);
-  const renewed = old.headers.get('set-cookie')!.split(';')[0].split('=')[1];
-  assert.ok(sessions.verify(renewed));
-  assert.ok(Number(renewed.split('.')[0]) > Date.now() - 60_000);
+  assert.equal(cookieOf(old), token);
 
-  const expired = await app.request('/api/session', {
-    headers: { cookie: `${SESSION_COOKIE}=${sessions.create(Date.now() - 401 * day)}` },
-  });
+  // Unused for more than 400 days: expired.
+  const unused = sessions.create('UA', Date.now() - 401 * day);
+  const expired = await app.request('/api/session', { headers: { cookie: `${SESSION_COOKIE}=${unused}` } });
   assert.equal((await expired.json()).authenticated, false);
   assert.equal(expired.headers.get('set-cookie'), null);
+});
+
+test('cookies from before 1.3 still work and are swapped for a recorded session', async () => {
+  const store = new Store(':memory:');
+  const { app } = createApp({ store, password: 'pw', secret: 'secret' });
+  const legacy = new LegacySessions('secret', 'pw').create();
+  assert.equal((await app.request('/api/notes', { headers: { cookie: `${SESSION_COOKIE}=${legacy}` } })).status, 200);
+  const res = await app.request('/api/session', { headers: { cookie: `${SESSION_COOKIE}=${legacy}`, 'user-agent': 'Telemóvel' } });
+  assert.equal((await res.json()).authenticated, true);
+  const swapped = res.headers.get('set-cookie')!.split(';')[0].split('=')[1];
+  assert.match(swapped, /^s\./);
+  assert.equal(store.listSessions()[0].user_agent, 'Telemóvel');
 });

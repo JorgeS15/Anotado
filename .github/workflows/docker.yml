@@ -35,9 +35,14 @@ jobs:
             exit 1
           fi
           release=false
-          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/main ] \
-            && ! git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            release=true
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            if [ "$GITHUB_EVENT_NAME" = push ] && ! git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+              release=true
+            elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
+              # Run by hand (Actions → Docker → Run workflow) or re-run: publish the current
+              # version again, e.g. to attach the Android app once its signing key is set.
+              release=true
+            fi
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
@@ -220,4 +225,11 @@ jobs:
         run: |
           # The signed Android app, if it was built.
           files=$(ls apk/anotado-*.apk 2>/dev/null || true)
-          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Anotado $VERSION" --notes-file notes.md $files
+          # Two merges in a row both see no tag yet, and a re-run finds the release made by the
+          # first run: then only attach the app (replacing an older copy) instead of failing.
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION already exists."
+            if [ -n "$files" ]; then gh release upload "v$VERSION" $files --clobber; fi
+          else
+            gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Anotado $VERSION" --notes-file notes.md $files
+          fi

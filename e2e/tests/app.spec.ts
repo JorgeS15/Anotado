@@ -9,7 +9,7 @@ test('login rejects a wrong password @mobile', async ({ page }) => {
   await page.fill('#password', 'errada');
   await page.click('button[type=submit]');
   await expect(page.locator('.error')).toHaveText('Password errada.');
-  await page.fill('#password', 'segredo');
+  await page.fill('#password', 'segredo-e2e');
   await page.click('button[type=submit]');
   await expect(page.locator('.search input')).toBeVisible();
 });

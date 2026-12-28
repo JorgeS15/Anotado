@@ -1,7 +1,8 @@
 import { t, tn } from './i18n';
+import { PasskeyCancelled, loginWithPasskey } from './passkeys';
 import { createStore, del, delMany, entries, set, setMany, values } from 'idb-keyval';
 import { clientId, now, syncClock } from './clock';
-import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVersion, type ServerStatus, type Settings, type UpdateInfo } from './types';
+import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVersion, type PasskeyInfo, type ServerStatus, type SessionInfo, type Settings, type UpdateInfo } from './types';
 
 /**
  * Offline-first note store.
@@ -114,6 +115,8 @@ class NoteStore {
   trashDays = $state(30);
   /** A newer release the server knows about. */
   newVersion = $state<UpdateInfo | null>(null);
+  /** The server has at least one passkey, so the login screen offers it. */
+  passkeysAvailable = $state(false);
   /** Called when the server says a reminder is due, so an open app can show it. */
   onreminder: ((id: string) => void) | undefined;
 
@@ -161,9 +164,14 @@ class NoteStore {
   async checkSession() {
     try {
       const sentAt = Date.now();
-      const session = await api<{ authenticated: boolean; now: number; trash_days?: number; update?: UpdateInfo | null }>(
-        '/api/session',
-      );
+      const session = await api<{
+        authenticated: boolean;
+        now: number;
+        passkeys?: boolean;
+        trash_days?: number;
+        update?: UpdateInfo | null;
+      }>('/api/session');
+      this.passkeysAvailable = session.passkeys === true;
       const { authenticated, now: serverNow } = session;
       syncClock(serverNow, sentAt, Date.now());
       if (session.trash_days) this.trashDays = session.trash_days;
@@ -178,23 +186,101 @@ class NoteStore {
     }
   }
 
-  async login(password: string): Promise<string | null> {
+  /** True after a login attempt the server answered with "two-step code needed". */
+  codeRequired = $state(false);
+
+  async login(password: string, code?: string): Promise<string | null> {
     try {
       const res = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, ...(code && { code }) }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
+        if (body.code_required) {
+          this.codeRequired = true;
+          // Asking for the code the first time is not an error.
+          if (!code) return null;
+        }
         return t(body.error ?? 'Não foi possível entrar.');
       }
+      this.codeRequired = false;
       this.online = true;
       this.setAuth(true);
       return null;
     } catch {
       return t('Sem ligação ao servidor.');
     }
+  }
+
+  /** Signs in with a passkey. Returns an error to show, or null (also when the user gave up). */
+  async loginWithPasskey(): Promise<string | null> {
+    try {
+      await loginWithPasskey();
+    } catch (err) {
+      if (err instanceof PasskeyCancelled) return null;
+      return err instanceof TypeError ? t('Sem ligação ao servidor.') : t('Não foi possível entrar com esta passkey.');
+    }
+    this.online = true;
+    this.setAuth(true);
+    return null;
+  }
+
+  async sessions(): Promise<SessionInfo[]> {
+    return (await api<{ sessions: SessionInfo[] }>('/api/sessions')).sessions;
+  }
+
+  async endSession(id: string): Promise<void> {
+    await api(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  }
+
+  async passwordInfo(): Promise<{ custom: boolean; totp: boolean }> {
+    return api<{ custom: boolean; totp: boolean }>('/api/password');
+  }
+
+  async totpSetup(): Promise<{ secret: string; uri: string }> {
+    return api<{ secret: string; uri: string }>('/api/totp/setup', { method: 'POST', body: '{}' });
+  }
+
+  /** Returns an error to show, or null. */
+  async totpEnable(code: string): Promise<string | null> {
+    try {
+      await api('/api/totp/enable', { method: 'POST', body: JSON.stringify({ code }) });
+      return null;
+    } catch (err) {
+      return err instanceof HttpError && err.status === 400 ? t(err.message) : t('Não foi possível (sem ligação ao servidor?).');
+    }
+  }
+
+  async totpDisable(password: string): Promise<string | null> {
+    try {
+      await api('/api/totp/disable', { method: 'POST', body: JSON.stringify({ password }) });
+      return null;
+    } catch (err) {
+      return err instanceof HttpError && (err.status === 400 || err.status === 429)
+        ? t(err.message)
+        : t('Não foi possível (sem ligação ao servidor?).');
+    }
+  }
+
+  /** Changes the password. Returns an error to show, or null. Other devices are signed out. */
+  async changePassword(current: string, password: string): Promise<string | null> {
+    try {
+      await api('/api/password', { method: 'POST', body: JSON.stringify({ current, password }) });
+      return null;
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 400 || err.status === 429)) return t(err.message);
+      return t('Não foi possível (sem ligação ao servidor?).');
+    }
+  }
+
+  async passkeys(): Promise<PasskeyInfo[]> {
+    return (await api<{ passkeys: PasskeyInfo[] }>('/api/passkeys')).passkeys;
+  }
+
+  async removePasskey(id: string): Promise<void> {
+    await api(`/api/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
   async logout() {

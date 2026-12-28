@@ -32,7 +32,7 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       PORT: String(PORT),
-      ANOTADO_PASSWORD: 'segredo',
+      ANOTADO_PASSWORD: 'segredo-e2e',
       DATA_DIR: dataDir,
       WEB_DIR: '../web/dist',
       BACKUP_KEEP: '30',

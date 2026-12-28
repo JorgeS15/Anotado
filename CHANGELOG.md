@@ -3,6 +3,22 @@
 Todas as alterações relevantes do Anotado. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/)
 e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
+## [1.3.0] - 2026-12-28
+
+### Added
+- **Entrar com passkey**: impressão digital, rosto ou PIN do telemóvel, sem escrever a password (Menu → Segurança e sessões → Criar passkey). A password continua a funcionar. Verificado no servidor com o `node:crypto`, sem dependências novas.
+- **Mudar a password na app** (Menu → Segurança e sessões). A nova fica guardada na base de dados (scrypt) e termina a sessão nos outros dispositivos. Se a esqueceres, mudar `ANOTADO_PASSWORD` no servidor volta a dar-lhe prioridade.
+- **Verificação em dois passos (TOTP)**: com ela ativa, entrar com a password pede também o código de uma app autenticadora (Google Authenticator, Aegis, 1Password…), configurada com um código QR. Cada código só serve uma vez; as passkeys não precisam dele. Mudar `ANOTADO_PASSWORD` no servidor desliga-a, para quem perder o telemóvel.
+- **Login único pelo Authelia ou Authentik**: com `AUTH_HEADER` (ex.: `Remote-User`) e o site atrás do `forward_auth` do Caddy, o Anotado abre a sessão sem pedir password. `AUTH_USERS` limita a quem.
+- **Backups remotos encriptados**: com `BACKUP_ENCRYPTION_KEY`, as cópias enviadas para o WebDAV saem encriptadas (AES-256-GCM, chave derivada com scrypt). `src/decrypt-backup.ts` decifra-as para importar.
+- **Lista de sessões** (Menu → Segurança e sessões): cada dispositivo com sessão aberta, com o browser, o sistema e o último acesso, e um botão para terminar só essa sessão. "Terminar todas as outras" passou para este ecrã.
+
+### Changed
+- As sessões passam a ficar registadas na base de dados. As cookies de versões anteriores continuam válidas e são trocadas por uma sessão registada da próxima vez que a app abre, por isso ninguém tem de voltar a entrar.
+
+### Fixed
+- O CI já não falha quando dois merges seguidos tentam criar a mesma release; a release existente recebe o APK. Correr o workflow à mão no `main` volta a publicar a versão atual (por exemplo, para anexar o APK depois de criar a chave de assinatura).
+
 ## [1.2.0] - 2026-11-26
 
 ### Added

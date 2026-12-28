@@ -31,7 +31,7 @@ Notas simples e coloridas, ao estilo do ColorNote, para usar no PC e no telemóv
 - **Automações**: com um token de API, o Home Assistant, os Atalhos do iPhone ou o Tasker podem
   criar notas e acrescentar itens a uma lista ([guia](docs/automacoes.md))
 - Avisa quando há uma versão nova
-- Um só utilizador, protegido por password
+- Um só utilizador, protegido por password ou **passkey** (impressão digital ou rosto), com a lista das sessões abertas
 
 O que vem a seguir está no [ROADMAP](ROADMAP.md).
 
@@ -65,16 +65,19 @@ docker compose up -d
 
 | Variável           | Obrigatória | Descrição                                                                    |
 | ------------------ | ----------- | ---------------------------------------------------------------------------- |
-| `ANOTADO_PASSWORD` | sim         | Password de acesso. Mudá-la termina a sessão em todos os dispositivos.       |
+| `ANOTADO_PASSWORD` | sim         | Password de acesso inicial. Pode ser mudada na app (Menu → Segurança e sessões); mudar esta variável volta a dar-lhe prioridade, por exemplo se esqueceres a da app. |
 | `PORT`             | não         | Porta HTTP (por omissão `4008`).                                             |
 | `SESSION_SECRET`   | não         | Segredo das sessões. Se não for definido, é gerado e guardado na base de dados. |
 | `BACKUP_KEEP`      | não         | Quantos backups diários guardar (por omissão `30`; `0` desliga).             |
 | `BACKUP_DIR`       | não         | Pasta dos backups diários (por omissão `/data/backups`). Pode ser outro volume, por exemplo um NAS. |
 | `BACKUP_WEBDAV_URL` | não        | Pasta WebDAV para onde copiar cada backup diário (Nextcloud, NAS…). Ver abaixo. |
 | `BACKUP_WEBDAV_USER` / `BACKUP_WEBDAV_PASSWORD` | não | Credenciais da pasta WebDAV. |
+| `BACKUP_ENCRYPTION_KEY` | não     | Frase-passe (16+ caracteres) para encriptar as cópias enviadas para o WebDAV. |
 | `TRASH_DAYS`       | não         | Dias que as notas ficam no lixo antes de serem apagadas (por omissão `30`).  |
 | `ANOTADO_API_TOKEN` | não        | Token para automações (24+ caracteres). Ver [Automações](docs/automacoes.md). |
 | `TRUST_PROXY`      | não         | `true` (por omissão) atrás do Caddy; `false` se a porta estiver exposta diretamente. |
+| `AUTH_HEADER`      | não         | Login único pelo Authelia, Authentik ou outro proxy: o cabeçalho com o utilizador autenticado (ex.: `Remote-User`). Ver abaixo. |
+| `AUTH_USERS`       | não         | Com `AUTH_HEADER`, os utilizadores do proxy que podem entrar (separados por vírgulas). Vazio: todos. |
 | `VAPID_SUBJECT`    | não         | Contacto enviado aos serviços de notificações (`mailto:…` ou `https://…`). |
 | `UPDATE_CHECK`     | não         | `false` para não verificar uma vez por dia se há uma versão nova no GitHub.  |
 | `ANDROID_CERT_FINGERPRINTS` | não | Impressões digitais SHA-256 (separadas por vírgulas) de outras compilações da app Android, além da oficial. |
@@ -98,6 +101,17 @@ uma pasta WebDAV; cada backup diário é lá copiado (e reenviado na hora seguin
 
 No Nextcloud, cria antes a pasta `Anotado` e usa uma palavra-passe de aplicação
 (Definições → Segurança). O estado da última cópia aparece em **Menu → Servidor e backups**.
+
+Com `BACKUP_ENCRYPTION_KEY` (por exemplo `openssl rand -base64 24`), as cópias remotas saem
+encriptadas (AES-256-GCM, `anotado-AAAA-MM-DD.json.enc`): quem tiver acesso ao Nextcloud ou ao NAS
+não as consegue ler. Os backups locais continuam legíveis, para o restauro na app. **Guarda a
+frase-passe noutro sítio**: sem ela, as cópias remotas não se abrem. Para decifrar uma cópia:
+
+```sh
+docker exec -i -e BACKUP_ENCRYPTION_KEY='a-tua-frase' anotado node src/decrypt-backup.ts < anotado-2026-01-01.json.enc > backup.json
+```
+
+O `backup.json` importa-se em **Menu → Importar backup**.
 
 A verificação de versões só pede a última release pública do Anotado à API do GitHub; não envia
 nada sobre o teu servidor.
@@ -126,6 +140,29 @@ O HTTPS é necessário para instalar a PWA e para a app funcionar offline.
 Não exponhas a porta 4008 diretamente à internet; usa sempre o Caddy à frente. Se mesmo assim o
 fizeres, define `TRUST_PROXY=false`, para o limite de tentativas de login não confiar no cabeçalho
 `X-Forwarded-For`, que nesse caso qualquer um pode inventar.
+
+### Login único (Authelia, Authentik)
+
+Se já tens um login único à frente do Caddy, o Anotado pode confiar nele e não pedir password:
+
+```caddyfile
+notas.teudominio.pt {
+    forward_auth authelia:9091 {
+        uri /api/authz/forward-auth
+        copy_headers Remote-User
+    }
+    reverse_proxy anotado:4008
+}
+```
+
+```yaml
+      AUTH_HEADER: Remote-User
+      AUTH_USERS: jorge        # opcional
+```
+
+Põe o site **inteiro** atrás do `forward_auth`: é o proxy que garante que o cabeçalho não vem do
+browser. O Anotado só o lê com `TRUST_PROXY` ligado (o valor por omissão). A password, as passkeys e
+a verificação em dois passos continuam a funcionar.
 
 ### Instalar no telemóvel
 

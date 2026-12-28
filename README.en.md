@@ -33,7 +33,7 @@ Self-hosted with Docker, single user, works offline. The interface is in English
 - **Automations**: with an API token, Home Assistant, iPhone Shortcuts or Tasker can create notes and add items to a list
 - Tells you when a new version is available
 - Light and dark mode
-- One user, protected by a password
+- One user, protected by a password or a **passkey** (fingerprint or face), with a list of open sessions
 
 What comes next is in the [ROADMAP](ROADMAP.md) (in Portuguese).
 
@@ -73,9 +73,12 @@ docker compose up -d
 | `BACKUP_DIR`        | no       | Folder for the daily backups (default `/data/backups`), e.g. another volume or a NAS. |
 | `BACKUP_WEBDAV_URL` | no       | WebDAV folder each daily backup is copied to (Nextcloud, a NAS…).           |
 | `BACKUP_WEBDAV_USER` / `BACKUP_WEBDAV_PASSWORD` | no | Credentials for the WebDAV folder.                     |
+| `BACKUP_ENCRYPTION_KEY` | no      | Passphrase (16+ characters) to encrypt the copies sent to WebDAV (AES-256-GCM). Decrypt one with `docker exec -i -e BACKUP_ENCRYPTION_KEY='…' anotado node src/decrypt-backup.ts < file.enc > backup.json`. |
 | `TRASH_DAYS`        | no       | Days notes stay in the trash before being deleted (default `30`).          |
 | `ANOTADO_API_TOKEN` | no       | Token for automations (24+ characters). See [Automations](#automations).    |
 | `TRUST_PROXY`       | no       | `true` (default) behind a reverse proxy; `false` if the port is exposed directly. |
+| `AUTH_HEADER`       | no       | Single sign-on through Authelia, Authentik or another proxy: the header with the signed-in user (e.g. `Remote-User`). |
+| `AUTH_USERS`        | no       | With `AUTH_HEADER`, the proxy users allowed in (comma separated). Empty: all. |
 | `VAPID_SUBJECT`     | no       | Contact sent to push services (`mailto:…` or `https://…`).                  |
 | `UPDATE_CHECK`      | no       | `false` to stop checking GitHub once a day for a new release.               |
 | `ANDROID_CERT_FINGERPRINTS` | no | SHA-256 fingerprints (comma separated) of other builds of the Android app, besides the official one. |
