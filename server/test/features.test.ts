@@ -297,3 +297,22 @@ test('two-step verification: set up with a code, then required at sign in', asyn
   assert.equal((await json('/api/login', 'POST', { password: 'pw' })).status, 200);
   assert.equal(store.getMeta('totp'), undefined);
 });
+
+test('single sign-on: a trusted proxy header opens a session, only for the allowed users', async () => {
+  const store = new Store(':memory:');
+  const { app } = createApp({ store, password: 'pw', secret: 's', authHeader: 'Remote-User', authUsers: ['jorge'] });
+  const session = (headers: Record<string, string>) => app.request('/api/session', { headers });
+
+  const signedIn = await session({ 'Remote-User': 'jorge' });
+  assert.equal((await signedIn.json()).authenticated, true);
+  const cookie = signedIn.headers.get('set-cookie')!.split(';')[0];
+  assert.equal((await app.request('/api/notes', { headers: { cookie } })).status, 200);
+  assert.equal(store.listSessions().length, 1);
+
+  assert.equal((await (await session({ 'Remote-User': 'outra' })).json()).authenticated, false);
+  assert.equal((await (await session({})).json()).authenticated, false);
+
+  // Without a trusted proxy the header is ignored: anyone could send it.
+  const direct = createApp({ store: new Store(':memory:'), password: 'pw', secret: 's', authHeader: 'Remote-User', trustProxy: false });
+  assert.equal((await (await direct.app.request('/api/session', { headers: { 'Remote-User': 'jorge' } })).json()).authenticated, false);
+});

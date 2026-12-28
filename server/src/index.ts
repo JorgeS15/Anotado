@@ -26,6 +26,12 @@ const androidFingerprints = [
       .filter((f) => /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/.test(f)),
   ),
 ];
+// Single sign-on through the reverse proxy: only with a trusted proxy in front.
+const authHeader = process.env.AUTH_HEADER?.trim() || undefined;
+const authUsers = (process.env.AUTH_USERS ?? '').split(',').map((u) => u.trim()).filter(Boolean);
+if (authHeader && !trustProxy) {
+  console.warn('AUTH_HEADER is ignored because TRUST_PROXY is off.');
+}
 const updateCheck = !/^(0|false|no)$/i.test(process.env.UPDATE_CHECK ?? 'true');
 const { version } = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8'));
 
@@ -92,6 +98,8 @@ const { app, broadcast } = createApp({
   remote,
   push,
   androidFingerprints,
+  authHeader,
+  authUsers,
 });
 
 const purge = () => {

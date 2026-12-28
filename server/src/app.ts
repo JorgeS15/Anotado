@@ -58,6 +58,12 @@ export interface AppOptions {
   remote?: WebDavUploader;
   /** Web Push for reminders. */
   push?: PushConfig;
+  /**
+   * Single sign-on through the reverse proxy (Authelia, Authentik…): the header that carries the
+   * signed-in user, e.g. "Remote-User", and optionally which users may use Anotado.
+   */
+  authHeader?: string;
+  authUsers?: string[];
   /** SHA-256 fingerprints of the Android app's signing certificates, for /.well-known/assetlinks.json. */
   androidFingerprints?: string[];
 }
@@ -80,6 +86,8 @@ export function createApp({
   remote,
   push,
   androidFingerprints = [],
+  authHeader,
+  authUsers = [],
 }: AppOptions) {
   const app = new Hono();
   const passkeys = new Passkeys(store);
@@ -152,14 +160,26 @@ export function createApp({
   /** The session of this request's cookie, if it is valid. */
   const currentSession = (c: Context) => sessions.verify(getCookie(c, SESSION_COOKIE));
 
+  /** The user the reverse proxy says signed in, if single sign-on is set up and allows them. */
+  const proxyUser = (c: Context) => {
+    if (!authHeader || !trustProxy) return null;
+    const user = c.req.header(authHeader)?.trim();
+    if (!user) return null;
+    return !authUsers.length || authUsers.includes(user) ? user : null;
+  };
+
   // Called whenever the app opens: renews the session of devices that keep using it, and
   // swaps cookies from before 1.3 for recorded sessions.
   app.get('/api/session', (c) => {
     const verified = currentSession(c);
-    const authenticated = verified !== null;
+    let authenticated = verified !== null;
     if (sessions.needsCookie(verified)) {
       if (verified!.kind === 'legacy') issueSession(c);
       else sendCookie(c, sessions.renew(verified!.session));
+    } else if (!verified && proxyUser(c)) {
+      // Signed in at the proxy (Authelia, Authentik…): open a session without the password.
+      issueSession(c);
+      authenticated = true;
     }
     return c.json({
       authenticated,

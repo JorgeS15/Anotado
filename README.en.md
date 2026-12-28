@@ -76,6 +76,8 @@ docker compose up -d
 | `TRASH_DAYS`        | no       | Days notes stay in the trash before being deleted (default `30`).          |
 | `ANOTADO_API_TOKEN` | no       | Token for automations (24+ characters). See [Automations](#automations).    |
 | `TRUST_PROXY`       | no       | `true` (default) behind a reverse proxy; `false` if the port is exposed directly. |
+| `AUTH_HEADER`       | no       | Single sign-on through Authelia, Authentik or another proxy: the header with the signed-in user (e.g. `Remote-User`). |
+| `AUTH_USERS`        | no       | With `AUTH_HEADER`, the proxy users allowed in (comma separated). Empty: all. |
 | `VAPID_SUBJECT`     | no       | Contact sent to push services (`mailto:…` or `https://…`).                  |
 | `UPDATE_CHECK`      | no       | `false` to stop checking GitHub once a day for a new release.               |
 | `ANDROID_CERT_FINGERPRINTS` | no | SHA-256 fingerprints (comma separated) of other builds of the Android app, besides the official one. |
