@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { device, embedded } from '../lib/android';
   import { locale, t, tn } from '../lib/i18n';
   import { onMount } from 'svelte';
   import { disablePush, enablePush, pushState, testPush, type PushState } from '../lib/push';
@@ -17,7 +18,7 @@
 
   onMount(() => {
     load();
-    pushState().then((s) => (push = s));
+    if (!embedded) pushState().then((s) => (push = s));
   });
 
   async function togglePush() {
@@ -107,26 +108,29 @@
     </p>
 
     <h3>{t('Notificações dos lembretes')}</h3>
-    <div class="push">
-      <p class="info">
-        {#if push === null}
-          {t('A verificar…')}
-        {:else if push === 'on'}
-          {t('Ativas neste dispositivo.')}
-        {:else if push === 'denied'}
-          {t('Bloqueadas neste dispositivo. Permite-as nas definições do browser ou da app.')}
-        {:else if push === 'unsupported'}
-          {t('Este browser não suporta notificações. No iPhone, instala primeiro a app no ecrã principal.')}
-        {:else}
-          {t('Desligadas neste dispositivo.')}
+    {#if embedded}
+      <button class="btn ghost" onclick={() => device('settings')}>{t('Definições Android')}</button>
+    {:else}
+      <div class="push">
+        <p class="info">
+          {#if push === null}
+            {t('A verificar…')}
+          {:else if push === 'on'}
+            {t('Ativas neste dispositivo.')}
+          {:else if push === 'denied'}
+            {t('Bloqueadas neste dispositivo. Permite-as nas definições do browser ou da app.')}
+          {:else if push === 'unsupported'}
+            {t('Este browser não suporta notificações. No iPhone, instala primeiro a app no ecrã principal.')}
+          {:else}
+            {t('Desligadas neste dispositivo.')}
+          {/if}
+        </p>
+        {#if push === 'on' || push === 'off'}
+          <button class="btn ghost" onclick={togglePush}>{push === 'on' ? t('Desligar') : t('Ativar')}</button>
         {/if}
-      </p>
-      {#if push === 'on' || push === 'off'}
-        <button class="btn ghost" onclick={togglePush}>{push === 'on' ? t('Desligar') : t('Ativar')}</button>
-      {/if}
-      {#if push === 'on'}<button class="btn ghost" onclick={test}>{t('Testar')}</button>{/if}
-    </div>
-
+        {#if push === 'on'}<button class="btn ghost" onclick={test}>{t('Testar')}</button>{/if}
+      </div>
+    {/if}
     <h3>{t('Backups diários')}</h3>
     {#if status.remote}
       <p class="info" class:remote-error={status.remote.last_error}>

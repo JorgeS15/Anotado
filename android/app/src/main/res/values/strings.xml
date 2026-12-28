@@ -15,4 +15,20 @@
     <string name="shortcut_checklist">New checklist</string>
     <string name="shortcut_server">Change server</string>
     <string name="web_error">Android System WebView is unavailable. Enable or update it and try again.</string>
+    <string name="reminders">Reminders</string>
+    <string name="reminder_title">Anotado reminder</string>
+    <string name="open_reminder">Tap to open the note</string>
+    <string name="unlock">Unlock Anotado</string>
+    <string name="enable_lock">Enable biometrics or device code</string>
+    <string name="disable_lock">Disable app lock</string>
+    <string name="lock_on">App lock enabled</string>
+    <string name="lock_off">App lock disabled</string>
+    <string name="lock_unavailable">Set up biometrics or a screen lock in Android settings.</string>
+    <string name="device_settings">Android settings</string>
+    <string name="notifications_on">Notifications · enabled</string>
+    <string name="notifications_off">Notifications · allow alerts</string>
+    <string name="exact_on">Exact alarms · allowed</string>
+    <string name="exact_off">Allow exact alarms to avoid delays</string>
+    <string name="no_handler">No app available to open this link.</string>
+    <string name="reminders_off">Notifications are off. Check Android settings.</string>
 </resources>

@@ -139,7 +139,13 @@ again when connected to sync changes. Long-press the icon and choose **Change se
 
 The app has its own storage. Sync pending browser edits before switching from the previous version.
 Browser sessions and unsent edits do not transfer. Sync before clearing data or uninstalling.
-Interface updates require a new APK. Use the PWA for Web Push notifications.
+Interface updates require a new APK.
+
+Under **Menu → Android settings**, allow notifications, grant exact alarm access and optionally
+enable the app lock. Unlock with biometrics or your device credential on startup and when returning
+from the background. The lock hides note titles in alerts. It does not replace server sign-in or
+encrypt the database. Back dismisses the active menu, dialog or editor first. Android handles
+external links in a separate app.
 
 To build, run `npm ci && npm run build:android` in `web/`, then `gradle assembleDebug` in `android/`.
 For signed releases, configure the `ANDROID_KEYSTORE` (base64 of the .jks) and
@@ -147,7 +153,12 @@ For signed releases, configure the `ANDROID_KEYSTORE` (base64 of the .jks) and
 
 ## Reminders
 
-The bell in the editor sets a reminder. When it is due, the server sends a notification to every
+The bell in the editor sets a reminder. The APK schedules reminders locally, including offline
+and while closed. Tap the alert to open the note. Alarms are restored after reboot and unlock.
+Android may delay alerts without exact alarm access. Reopen after a force stop. Changes made on
+another device take effect after sync. Disable PWA alerts on the same phone to avoid duplicates.
+
+In the PWA, the server sends a notification to every
 device with notifications on, even with the app closed; tapping it opens the note. The first time,
 the browser asks for permission; **Menu → Servidor e backups** turns notifications on or off and
 sends a test. On iPhone, notifications need the app installed on the home screen (iOS 16.4+).

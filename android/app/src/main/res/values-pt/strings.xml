@@ -14,4 +14,20 @@
     <string name="shortcut_checklist">Nova checklist</string>
     <string name="shortcut_server">Mudar de servidor</string>
     <string name="web_error">O WebView do sistema Android está indisponível. Ativa-o ou atualiza-o e tenta novamente.</string>
+    <string name="reminders">Lembretes</string>
+    <string name="reminder_title">Lembrete do Anotado</string>
+    <string name="open_reminder">Toca para abrir a nota</string>
+    <string name="unlock">Desbloquear o Anotado</string>
+    <string name="enable_lock">Ativar biometria ou código do dispositivo</string>
+    <string name="disable_lock">Desativar bloqueio da app</string>
+    <string name="lock_on">Bloqueio da app ativado</string>
+    <string name="lock_off">Bloqueio da app desativado</string>
+    <string name="lock_unavailable">Configura a biometria ou o bloqueio de ecrã nas definições do Android.</string>
+    <string name="device_settings">Definições Android</string>
+    <string name="notifications_on">Notificações · ativas</string>
+    <string name="notifications_off">Notificações · permitir alertas</string>
+    <string name="exact_on">Alarmes exatos · permitidos</string>
+    <string name="exact_off">Permitir alarmes exatos para evitar atrasos</string>
+    <string name="no_handler">Nenhuma app disponível para abrir esta ligação.</string>
+    <string name="reminders_off">Notificações desligadas. Verifica as definições Android.</string>
 </resources>

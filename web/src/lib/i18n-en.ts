@@ -2,6 +2,7 @@
 export const en: Record<string, string> = {
   " — limite atingido": " — limit reached",
   "+{n} itens": "+{n} items",
+  "Definições Android": "Android settings",
   "A carregar…": "Loading…",
   "A entrar…": "Signing in…",
   "A importar…": "Importing…",

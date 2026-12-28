@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { device, embedded } from './lib/android';
   import { locale, t, tn } from './lib/i18n';
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -74,7 +75,58 @@
   /** A note to open from the URL, e.g. after tapping a reminder. */
   let pendingOpen = $state<string | null>(null);
 
+  // Mirror the agenda after local edits, incoming sync, trash, restore and logout.
+  // Never erase a saved agenda while IndexedDB or the session is still loading.
+  let previousAgenda = '';
+  $effect(() => {
+    if (!embedded || !store.loaded || store.auth === 'unknown') return;
+    if (store.auth === 'no') {
+      previousAgenda = '';
+      device('logout');
+      return;
+    }
+    const schedule = JSON.stringify(Object.values(store.notes)
+      .filter((n) => n.deleted_at == null && n.reminder_at != null)
+      .map((n) => ({ id: n.id, at: n.reminder_at, title: n.title.trim().slice(0, 100) })));
+    if (schedule !== previousAgenda) {
+      previousAgenda = schedule;
+      device(schedule);
+    }
+  });
+
+  function androidBack(): boolean {
+    if (store.auth !== 'yes') return false;
+    // Escape respects the existing focus traps, including popovers inside dialogs.
+    if (document.querySelector('[role="menu"], [aria-modal="true"]')) {
+      const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+      (document.activeElement ?? document.body).dispatchEvent(key);
+      if (key.defaultPrevented) return true;
+    }
+    if (sheet) sheet = null;
+    else if (editing) closeEditor();
+    else if (selectMode) clearSelection();
+    else if (query || document.activeElement === searchEl) {
+      query = '';
+      searchEl?.blur();
+    } else if (colorFilter) colorFilter = null;
+    else if (view !== 'notes') goTo('notes');
+    else return false;
+    return true;
+  }
+
   onMount(() => {
+    if (embedded) {
+      window.anotadoBack = androidBack;
+      window.anotadoOpen = (id) => {
+        sheet = null;
+        pendingOpen = id;
+      };
+      // Keep navigation in the main frame so Android can check the user gesture.
+      document.addEventListener('click', (e) => {
+        const link = (e.target as Element)?.closest?.('a[href]');
+        if (link) link.setAttribute('target', '_self');
+      }, true);
+    }
     const url = new URL(location.href);
     if (url.pathname === '/share') {
       const title = url.searchParams.get('title') ?? '';
@@ -100,6 +152,7 @@
       notify(t('Lembrete: {title}', { title: title.slice(0, 60) }), undefined, { label: t('Abrir'), run: () => openNote(id) });
     };
     store.init();
+    if (embedded) device('ready');
   });
 
   $effect(() => {
@@ -112,7 +165,7 @@
   });
 
   $effect(() => {
-    if (store.auth === 'yes') refreshPush();
+    if (!embedded && store.auth === 'yes') refreshPush();
   });
 
   $effect(() => {

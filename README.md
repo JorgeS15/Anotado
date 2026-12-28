@@ -195,7 +195,13 @@ e usa o WebView do Android. Mantém o WebView atualizado. Não precisas de insta
 
 A app tem armazenamento próprio. Antes de mudar da versão anterior, sincroniza as notas no browser.
 A sessão e as alterações locais por enviar não são transferidas. As atualizações da interface exigem
-um novo APK. Para notificações Web Push, usa a PWA.
+um novo APK.
+
+Em **Menu → Definições Android** podes permitir notificações, autorizar alarmes exatos e ativar
+o bloqueio local com biometria ou código do dispositivo. O bloqueio é opcional, aplica-se ao abrir
+a app e ao voltar do segundo plano e oculta os títulos nos avisos. Não substitui a autenticação
+do servidor nem encripta a base de dados. O botão Voltar fecha primeiro o menu, diálogo ou editor
+ativo. As ligações externas abrem na aplicação escolhida pelo Android.
 
 Para compilar localmente, executa `npm ci && npm run build:android` em `web/`, depois
 `gradle assembleDebug` em `android/`.
@@ -219,7 +225,14 @@ secrets, o CI compila só uma versão de teste (debug), que não é anexada às 
 ## Lembretes
 
 No editor, o sino define um lembrete (daqui a 1 hora, amanhã às 9:00, ou uma data à escolha).
-Na hora certa, o servidor envia uma notificação a todos os dispositivos onde as notificações estão
+No APK, o Android agenda os lembretes das notas já sincronizadas ou criadas neste dispositivo.
+Funcionam sem internet e com a app fechada. Toca na notificação para abrir a nota. Após reiniciar
+o dispositivo, os alarmes são repostos quando o desbloqueias. Sem autorização para alarmes exatos,
+o Android pode atrasá-los. Depois de **Forçar paragem**, volta a abrir a app. Alterações feitas
+noutros dispositivos só chegam após sincronizar. Se também usas a PWA, podes desligar as notificações
+nessa instalação para evitar avisos duplicados.
+
+Na PWA, o servidor envia uma notificação a todos os dispositivos onde as notificações estão
 ativas, mesmo com a app fechada; tocar na notificação abre a nota.
 
 - Da primeira vez que defines um lembrete num dispositivo, o browser pede autorização para notificações.

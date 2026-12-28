@@ -1,8 +1,9 @@
 package io.github.jorges15.anotado
 
-import android.app.Activity
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.InputType
 import android.util.TypedValue
@@ -13,19 +14,39 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.fragment.app.FragmentActivity
+import org.json.JSONArray
+import org.json.JSONException
 
 /**
  * Asks for the address of the Anotado server the first time (or from the
  * "Mudar de servidor" shortcut), then opens it. Also turns shares from other
  * apps and the app shortcuts into the matching page of the web app.
  */
-class SetupActivity : Activity() {
+class SetupActivity : FragmentActivity() {
+    private lateinit var lock: AppLock
+    private lateinit var device: DeviceSettings
+    private var foreground = false
+    private var pageReady = false
+    private var pendingReminder: String? = null
     private lateinit var input: EditText
     private lateinit var error: TextView
     private lateinit var button: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lock = AppLock(this) { deliverReminder() }
+        device = DeviceSettings(this, lock)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { back() }
+        }
+        startContent()
+        lock.shield()
+    }
+
+    private fun startContent() {
         // The app crashed last time: show why, instead of opening the server and crashing again.
         Crashes.last(this)?.let {
             showCrash(it)
@@ -42,12 +63,59 @@ class SetupActivity : Activity() {
     }
 
     /** Where in the web app this launch should go. */
-    private fun pathFor(intent: Intent): String = Launch.pathFor(
-        intent.getStringExtra("path"),
-        intent.action == Intent.ACTION_SEND,
-        intent.getStringExtra(Intent.EXTRA_SUBJECT),
-        intent.getStringExtra(Intent.EXTRA_TEXT),
-    )
+    private fun pathFor(intent: Intent): String {
+        val id = intent.getStringExtra("reminderId")
+        if (!id.isNullOrBlank() && id.length <= 256) {
+            pendingReminder = id
+            return "/"
+        }
+        return Launch.pathFor(
+            intent.getStringExtra("path"),
+            intent.action == Intent.ACTION_SEND,
+            intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            intent.getStringExtra(Intent.EXTRA_TEXT),
+        )
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val id = intent.getStringExtra("reminderId") ?: return
+        if (id.isBlank() || id.length > 256) return
+        pendingReminder = id
+        deliverReminder()
+    }
+
+    // A cold task may receive onNewIntent before Svelte mounts.
+    private fun deliverReminder() {
+        val page = notes ?: return
+        if (!pageReady || !foreground || lock.locked) return
+        val id = pendingReminder ?: return
+        pendingReminder = null
+        val encoded = org.json.JSONObject.quote(id)
+        page.evaluateJavascript("window.anotadoOpen($encoded)", null)
+    }
+
+    fun externalLink(uri: Uri) {
+        if (foreground && !lock.locked) device.external(uri)
+    }
+
+    fun deviceMessage(page: NotesView, server: String, data: String) {
+        if (page !== notes || isDestroyed || Server.get(this) != server) return
+        when {
+            data == "ready" -> {
+                pageReady = true
+                deliverReminder()
+            }
+            data.startsWith("[") -> {
+                val entries = try { JSONArray(data) } catch (_: JSONException) { return }
+                val upcoming = Reminders.replace(this, entries)
+                if (foreground && !lock.locked && upcoming) device.notifications(automatic = true)
+            }
+            data == "logout" -> Reminders.clear(this)
+            foreground && !lock.locked && data == "settings" -> device.show()
+            foreground && !lock.locked && data == "permission" -> device.notifications(automatic = false)
+        }
+    }
 
     private fun open(server: String, path: String) {
         val page = try {
@@ -57,21 +125,57 @@ class SetupActivity : Activity() {
             error.text = getString(R.string.web_error)
             return
         }
+        pageReady = false
         notes = page
         setContentView(page)
+        if (Server.get(this) != server) Reminders.clear(this)
         Server.set(this, server)
         page.loadUrl(server + path)
     }
 
     private var notes: NotesView? = null
 
-    @Deprecated("WebView history")
-    override fun onBackPressed() {
+    @Deprecated("Legacy Android back button")
+    override fun onBackPressed() = back()
+
+    private fun back() {
         val page = notes
-        if (page != null && page.canGoBack()) page.goBack() else moveTaskToBack(true)
+        if (lock.locked || page == null) {
+            if (!moveTaskToBack(true)) finish()
+            return
+        }
+        page.evaluateJavascript("window.anotadoBack?.()") { handled ->
+            if (handled != "true" && foreground && !isDestroyed) {
+                if (page.canGoBack()) page.goBack() else moveTaskToBack(true)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        foreground = true
+        lock.unlock()
+        deliverReminder()
+        Reminders.restore(this)
+    }
+
+    override fun onPause() {
+        foreground = false
+        super.onPause()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code == 71) {
+            device.permissionResult()
+            if (Reminders.enabled(this)) Reminders.restore(this)
+            else android.widget.Toast.makeText(this, R.string.reminders_off, android.widget.Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onStop() {
+        device.dismiss()
+        lock.shield()
         super.onStop()
         if (notes != null) android.webkit.CookieManager.getInstance().flush()
     }
@@ -191,7 +295,7 @@ class SetupActivity : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 button.isEnabled = true
                 button.text = getString(R.string.setup_button)
-                if (ok) {
+                if (ok && !lock.locked) {
                     open(url, pathFor(intent))
                 } else {
                     error.text = getString(R.string.setup_unreachable)

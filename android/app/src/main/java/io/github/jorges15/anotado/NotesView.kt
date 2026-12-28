@@ -1,14 +1,15 @@
 package io.github.jorges15.anotado
 
 import android.annotation.SuppressLint
-import android.content.Context
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import android.webkit.*
 import java.io.ByteArrayInputStream
 import java.io.IOException
 
 /** Load the packaged UI at the configured HTTPS origin. Only the API needs a network. */
 @SuppressLint("SetJavaScriptEnabled")
-class NotesView(context: Context, server: String) : WebView(context) {
+class NotesView(host: SetupActivity, server: String) : WebView(host) {
     private val files = context.assets
     private val origin = android.net.Uri.parse(server).encodedAuthority
     private val names = setOf("index.html", "favicon.svg", "apple-touch-icon.png") +
@@ -29,8 +30,21 @@ class NotesView(context: Context, server: String) : WebView(context) {
                 insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
             insets
         }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            throw IllegalStateException("Update System WebView")
+        }
+        WebViewCompat.addWebMessageListener(this, "AnotadoDevice", setOf(server)) { _, message, _, main, _ ->
+            if (main && message.type == androidx.webkit.WebMessageCompat.TYPE_STRING) {
+                message.data?.let { host.deviceMessage(this, server, it) }
+            }
+        }
         webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
+                    host.externalLink(request.url)
+                }
+                return true
+            }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val url = request.url
