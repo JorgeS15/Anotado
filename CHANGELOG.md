@@ -10,6 +10,7 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 - **Testes da app Android:** testes unitários (validação do endereço, partilhas e atalhos) e um teste em emuladores Android 14 e 16, no CI, que abre a app como um utilizador e falha se ela fechar (mostrando o erro do Android no log).
 - App Android: o endereço `https://` sozinho (ou sem domínio, como `notas`) já não é aceite como servidor; os testes novos apanharam-no.
 - App Android: os atalhos do ícone (Nova nota, Nova checklist, Mudar de servidor) usam uma ação que o ecrã inicial declara, como exigem as versões recentes do Android.
+- App Android: a biblioteca da Google que abre o Chrome passa da versão 2.5.0 (2022) para a 2.8.0, preparada para as versões recentes do Android. A app passa a precisar do Android 7.0 ou mais recente.
 - **Logs do servidor mais detalhados** (`LOG_LEVEL`): resumo da configuração no arranque (sem segredos), uma linha por pedido à API com o estado, o tempo, o IP e o browser, entradas e falhas de login com o motivo (incluindo passkeys), sessões terminadas, mudanças de password e de verificação em dois passos, backups, lembretes e notificações.
 
 ## [1.3.0] - 2026-12-28
