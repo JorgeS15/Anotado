@@ -5,13 +5,14 @@ import { readFileSync } from 'node:fs';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   define: {
     __APP_VERSION__: JSON.stringify(version),
   },
   plugins: [
     svelte(),
     VitePWA({
+      disable: mode === "embedded",
       registerType: 'prompt',
       includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
       manifest: {
@@ -61,4 +62,4 @@ export default defineConfig({
       '/api': { target: 'http://localhost:4008', changeOrigin: true },
     },
   },
-});
+}));

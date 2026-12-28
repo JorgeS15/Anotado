@@ -130,20 +130,46 @@ note), and a long press on its icon offers **new note** and **new checklist** sh
 
 ## Android app
 
-Besides the PWA there is an Android app (`anotado-X.Y.Z.apk`, attached to each
-[release](https://github.com/JorgeS15/Anotado/releases)). It opens your server full screen with
-Chrome's engine, so everything works as in the PWA: offline, reminders, sharing from other apps and
-icon shortcuts. The first time, it asks for your server's address (and checks it is an Anotado
-server); a long press on the icon → **Change server** switches to another one.
+The [release APK](https://github.com/JorgeS15/Anotado/releases) bundles the interface and uses
+Android System WebView. Keep WebView up to date. No separate browser is required.
 
-The Docker image knows the official app's fingerprint and serves it in `/.well-known/assetlinks.json`,
-which lets the app open without Chrome's address bar. Repository maintainers set the signing key once
-as the `ANDROID_KEYSTORE` (base64 of the .jks) and `ANDROID_KEYSTORE_PASSWORD` secrets; your own build
-of the app needs its fingerprint in `ANDROID_CERT_FINGERPRINTS`.
+Enter your server's HTTPS origin (e.g. `notes.example.com`), sign in with your password and wait
+for the initial sync. You can reopen the app, read, create and edit notes offline. Open the app
+again when connected to sync changes. Long-press the icon and choose **Change server** to switch.
+
+The app has its own storage. Sync pending browser edits before switching from the previous version.
+Browser sessions and unsent edits do not transfer. Sync before clearing data or uninstalling.
+Interface updates require a new APK.
+
+Under **Menu → Android settings**, allow notifications, grant exact alarm access and optionally
+enable the app lock. Unlock with biometrics or your device credential on startup and when returning
+from the background. The lock hides note titles in alerts. It does not replace server sign-in or
+encrypt the database. Back dismisses the active menu, dialog or editor first. Android handles
+external links in a separate app.
+
+### Android background sync
+
+After sign-in, WorkManager checks for changes to notes and shared settings every 15 minutes
+when connected. Android can delay runs to save battery. The app updates local alarms while
+closed. A reminder created on another device shortly before it is due may arrive too late.
+
+Background sync only receives data. Pending local edits are preserved and sent by the normal
+sync when the app is opened online. Use **Menu → Android settings** to disable the job or
+check the last successful run. Signing out or changing servers cancels the previous job.
+After a force stop, reopen the app.
+
+To build, run `npm ci && npm run build:android` in `web/`, then `gradle assembleDebug` in `android/`.
+For signed releases, configure the `ANDROID_KEYSTORE` (base64 of the .jks) and
+`ANDROID_KEYSTORE_PASSWORD` repository secrets.
 
 ## Reminders
 
-The bell in the editor sets a reminder. When it is due, the server sends a notification to every
+The bell in the editor sets a reminder. The APK schedules reminders locally, including offline
+and while closed. Tap the alert to open the note. Alarms are restored after reboot and unlock.
+Android may delay alerts without exact alarm access. Reopen after a force stop. Changes made on
+another device take effect after sync. Disable PWA alerts on the same phone to avoid duplicates.
+
+In the PWA, the server sends a notification to every
 device with notifications on, even with the app closed; tapping it opens the note. The first time,
 the browser asks for permission; **Menu → Servidor e backups** turns notifications on or off and
 sends a test. On iPhone, notifications need the app installed on the home screen (iOS 16.4+).
@@ -200,7 +226,7 @@ cd web && npm install && npm run dev
 ```
 server/   API (Hono + Node's built-in SQLite), auth, real-time events; serves the frontend
 web/      Frontend (Svelte 5 + Vite + PWA), stores notes in IndexedDB for offline use
-android/  Android app (Trusted Web Activity) that opens the chosen server
+android/  Android app with a bundled WebView interface
 e2e/      End-to-end tests (Playwright)
 ```
 

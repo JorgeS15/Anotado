@@ -2,6 +2,10 @@ package io.github.jorges15.anotado
 
 import android.content.Context
 import android.content.Intent
+import android.view.ViewGroup
+import androidx.test.core.app.ActivityScenario
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
@@ -21,7 +25,7 @@ class LaunchOnDeviceTest {
     @Before
     fun setUp() {
         Crashes.clear(context)
-        Server.set(context, "https://example.com")
+        Server.set(context, "https://anotado.invalid")
     }
 
     @After
@@ -31,15 +35,27 @@ class LaunchOnDeviceTest {
 
     private fun launch(intent: Intent) {
         context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        // Time for the launcher to hand over to the browser.
+        // Allow time for WebView startup.
         Thread.sleep(8_000)
         InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         assertNull("The app crashed:\n${Crashes.last(context)}", Crashes.last(context))
     }
 
     @Test
-    fun opensTheServerWithoutCrashing() {
-        launch(Intent(context, SetupActivity::class.java).setAction(Intent.ACTION_MAIN))
+    fun rendersPackagedLoginWithoutAReachableServer() {
+        ActivityScenario.launch(SetupActivity::class.java).use { scenario ->
+            val results = LinkedBlockingQueue<String>()
+            repeat(40) {
+                scenario.onActivity { activity ->
+                    val content = activity.findViewById<ViewGroup>(android.R.id.content)
+                    val page = content.getChildAt(0) as NotesView
+                    page.evaluateJavascript("!!document.querySelector('#password')") { results.offer(it) }
+                }
+                if (results.poll(1, TimeUnit.SECONDS) == "true") return
+                Thread.sleep(500)
+            }
+            throw AssertionError("The bundled login form did not render offline")
+        }
     }
 
     @Test
@@ -48,7 +64,7 @@ class LaunchOnDeviceTest {
             Intent(context, SetupActivity::class.java)
                 .setAction(Intent.ACTION_SEND)
                 .setType("text/plain")
-                .putExtra(Intent.EXTRA_TEXT, "Vê isto https://example.com"),
+                .putExtra(Intent.EXTRA_TEXT, "Vê isto https://anotado.invalid"),
         )
     }
 
@@ -58,7 +74,7 @@ class LaunchOnDeviceTest {
         launch(
             Intent(context, SetupActivity::class.java)
                 .setAction(Intent.ACTION_MAIN)
-                .putExtra(MainActivity.EXTRA_PATH, "/?new=checklist"),
+                .putExtra("path", "/?new=checklist"),
         )
     }
 

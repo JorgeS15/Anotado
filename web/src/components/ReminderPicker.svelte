@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { device, embedded } from '../lib/android';
   import { t } from '../lib/i18n';
   import { enablePush, pushState } from '../lib/push';
   import { formatReminder } from '../lib/util';
@@ -50,6 +51,11 @@
     onchange(ts);
     if (ts === null) {
       notify(t('Lembrete removido'));
+      return;
+    }
+    if (embedded) {
+      device('permission');
+      notify(t('Lembrete para {when}', { when: formatReminder(ts) }));
       return;
     }
     // Ask for notifications the first time a reminder is set on this device.

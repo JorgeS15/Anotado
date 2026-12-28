@@ -184,19 +184,39 @@ Com a app instalada no Android:
 
 ## App Android
 
-Além da PWA, há uma app Android (`anotado-X.Y.Z.apk`, anexada a cada
-[release](https://github.com/JorgeS15/Anotado/releases)). Abre o teu servidor em ecrã inteiro, com o
-mesmo motor do Chrome, por isso tudo funciona como na PWA: offline, lembretes com notificação,
-partilhar de outras apps e atalhos no ícone.
+O [APK das releases](https://github.com/JorgeS15/Anotado/releases) inclui a interface do Anotado
+e usa o WebView do Android. Mantém o WebView atualizado. Não precisas de instalar um browser.
 
-1. Descarrega o APK no telemóvel e instala-o (o Android pede para permitir apps desta origem).
-2. Da primeira vez, escreve o endereço do teu servidor (por exemplo `notas.teudominio.pt`). A app
-   confirma que é um servidor Anotado antes de o guardar.
-3. Para trocar de servidor: toque longo no ícone → **Mudar de servidor**.
+1. Com ligação à internet, indica o endereço HTTPS do servidor na raiz do domínio
+   (por exemplo, `notas.teudominio.pt`), entra com a password e aguarda a primeira sincronização.
+2. Podes fechar e reabrir a app, consultar, criar e editar notas sem rede. Quando a ligação voltar,
+   abre a app para sincronizar. Antes de limpar dados ou desinstalar, confirma que não há alterações pendentes.
+3. Para trocar de servidor, mantém o ícone premido e escolhe **Mudar de servidor**.
 
-A imagem Docker já sabe a impressão digital da app oficial e publica-a em
-`/.well-known/assetlinks.json`; é isso que deixa a app abrir sem a barra de endereço do Chrome.
-Precisa do Chrome (ou outro browser compatível) instalado no telemóvel.
+A app tem armazenamento próprio. Antes de mudar da versão anterior, sincroniza as notas no browser.
+A sessão e as alterações locais por enviar não são transferidas. As atualizações da interface exigem
+um novo APK.
+
+Em **Menu → Definições Android** podes permitir notificações, autorizar alarmes exatos e ativar
+o bloqueio local com biometria ou código do dispositivo. O bloqueio é opcional, aplica-se ao abrir
+a app e ao voltar do segundo plano e oculta os títulos nos avisos. Não substitui a autenticação
+do servidor nem encripta a base de dados. O botão Voltar fecha primeiro o menu, diálogo ou editor
+ativo. As ligações externas abrem na aplicação escolhida pelo Android.
+
+### Sincronização em segundo plano no Android
+
+Após iniciares sessão, o WorkManager procura alterações às notas e definições partilhadas
+a cada 15 minutos, quando há ligação. O Android pode adiar a execução para poupar bateria.
+A app recebe alterações mesmo fechada e atualiza os alarmes locais. Se um lembrete for criado
+noutro dispositivo pouco antes da hora marcada, pode não chegar a tempo.
+
+A tarefa só recebe dados. As alterações locais pendentes ficam protegidas e são enviadas pela
+sincronização normal ao abrir a app com rede. Em **Menu → Definições Android** podes desligar
+a tarefa ou consultar a última verificação bem-sucedida. Terminar sessão ou mudar de servidor
+cancela a tarefa anterior. Depois de uma paragem forçada, volta a abrir a app.
+
+Para compilar localmente, executa `npm ci && npm run build:android` em `web/`, depois
+`gradle assembleDebug` em `android/`.
 
 <details>
 <summary>Para quem mantém o repositório: a chave de assinatura (uma vez só)</summary>
@@ -212,14 +232,19 @@ base64) e `ANDROID_KEYSTORE_PASSWORD` (a password escolhida). Guarda o `anotado.
 seguro: sem ele, as próximas versões da app não se instalam por cima das anteriores. Sem estes
 secrets, o CI compila só uma versão de teste (debug), que não é anexada às releases.
 
-Quem compilar a sua própria app (`cd android && gradle assembleRelease`) indica a impressão digital
-dela em `ANDROID_CERT_FINGERPRINTS`.
 </details>
 
 ## Lembretes
 
 No editor, o sino define um lembrete (daqui a 1 hora, amanhã às 9:00, ou uma data à escolha).
-Na hora certa, o servidor envia uma notificação a todos os dispositivos onde as notificações estão
+No APK, o Android agenda os lembretes das notas já sincronizadas ou criadas neste dispositivo.
+Funcionam sem internet e com a app fechada. Toca na notificação para abrir a nota. Após reiniciar
+o dispositivo, os alarmes são repostos quando o desbloqueias. Sem autorização para alarmes exatos,
+o Android pode atrasá-los. Depois de **Forçar paragem**, volta a abrir a app. Alterações feitas
+noutros dispositivos só chegam após sincronizar. Se também usas a PWA, podes desligar as notificações
+nessa instalação para evitar avisos duplicados.
+
+Na PWA, o servidor envia uma notificação a todos os dispositivos onde as notificações estão
 ativas, mesmo com a app fechada; tocar na notificação abre a nota.
 
 - Da primeira vez que defines um lembrete num dispositivo, o browser pede autorização para notificações.
@@ -286,7 +311,7 @@ Estrutura:
 ```
 server/   API (Hono + SQLite nativo do Node), autenticação, eventos em tempo real; serve o frontend
 web/      Frontend (Svelte 5 + Vite + PWA), guarda as notas em IndexedDB para uso offline
-android/  App Android (Trusted Web Activity) que abre o servidor escolhido
+android/  App Android com interface local em WebView
 e2e/      Testes end-to-end (Playwright)
 ```
 

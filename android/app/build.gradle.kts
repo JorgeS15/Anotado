@@ -26,6 +26,16 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val offlineDir = rootProject.file("../web/dist-android")
+    sourceSets["main"].assets.srcDir(offlineDir)
+    tasks.named("preBuild").configure {
+        doFirst {
+            check(offlineDir.resolve("index.html").isFile) {
+                "Run npm ci and npm run build:android in web/ before building the APK."
+            }
+        }
+    }
+
     signingConfigs {
         if (keystoreFile != null) {
             create("release") {
@@ -55,9 +65,9 @@ android {
 }
 
 dependencies {
-    // Opens the server in Chrome (Trusted Web Activity). Brings androidx.browser with it.
-    implementation("com.google.androidbrowserhelper:androidbrowserhelper:2.8.0")
-
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.webkit:webkit:1.12.1")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")

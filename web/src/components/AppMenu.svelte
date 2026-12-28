@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { device, embedded } from '../lib/android';
   import { langPref, setLangPref, t, type LangPref } from '../lib/i18n';
   import { pwa } from '../lib/pwa.svelte';
   import { store } from '../lib/store.svelte';
@@ -111,6 +112,11 @@
     <hr />
     <button class="item" onclick={() => (close(), onshortcuts())}><Icon name="keyboard" /> {t('Atalhos de teclado')}</button>
     <button class="item" onclick={() => (close(), onlogout())}><Icon name="logout" /> {t('Terminar sessão')}</button>
+    {#if embedded}
+      <button class="item" onclick={() => (close(), device('settings'))}>
+        <Icon name="bell" /> {t('Definições Android')}
+      </button>
+    {/if}
     <button class="item" onclick={() => (close(), onsecurity())}>
       <Icon name="shield" /> {t('Segurança e sessões')}
     </button>
