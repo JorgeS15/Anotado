@@ -6,6 +6,10 @@
     <string name="setup_checking">A verificar…</string>
     <string name="setup_invalid">Escreve um endereço https://, por exemplo notas.exemplo.pt.</string>
     <string name="setup_unreachable">Nenhum servidor Anotado respondeu neste endereço. Confirma-o e à ligação.</string>
+    <string name="crash_title">A app fechou inesperadamente</string>
+    <string name="crash_explanation">Isto é o que correu mal. Partilha-o (por exemplo numa issue no GitHub) para ser corrigido, e depois continua.</string>
+    <string name="crash_share">Partilhar</string>
+    <string name="crash_continue">Continuar</string>
     <string name="shortcut_note">Nova nota</string>
     <string name="shortcut_checklist">Nova checklist</string>
     <string name="shortcut_server">Mudar de servidor</string>

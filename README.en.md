@@ -82,6 +82,7 @@ docker compose up -d
 | `VAPID_SUBJECT`     | no       | Contact sent to push services (`mailto:…` or `https://…`).                  |
 | `UPDATE_CHECK`      | no       | `false` to stop checking GitHub once a day for a new release.               |
 | `ANDROID_CERT_FINGERPRINTS` | no | SHA-256 fingerprints (comma separated) of other builds of the Android app, besides the official one. |
+| `LOG_LEVEL`         | no       | Log detail (`docker logs anotado`): `error`, `warn`, `info` (default: startup, each API request, sign-ins, errors) or `debug`. |
 | `TZ`                | no       | Time zone.                                                                  |
 
 Data lives in `/data/anotado.db` (SQLite). A backup is written every day to

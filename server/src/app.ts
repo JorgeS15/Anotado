@@ -26,6 +26,7 @@ import { PasskeyError, Passkeys } from './passkeys.ts';
 import { notifyAll, type PushConfig } from './reminders.ts';
 import type { WebDavUploader } from './remote.ts';
 import type { UpdateChecker } from './updates.ts';
+import { createLogger, shortAgent, type Logger } from './log.ts';
 
 export type ServerEvent =
   | { type: 'upsert'; note: Note }
@@ -64,6 +65,7 @@ export interface AppOptions {
    */
   authHeader?: string;
   authUsers?: string[];
+  logger?: Logger;
   /** SHA-256 fingerprints of the Android app's signing certificates, for /.well-known/assetlinks.json. */
   androidFingerprints?: string[];
 }
@@ -88,7 +90,9 @@ export function createApp({
   androidFingerprints = [],
   authHeader,
   authUsers = [],
+  logger = createLogger(),
 }: AppOptions) {
+  const log = logger;
   const app = new Hono();
   const passkeys = new Passkeys(store);
   const credentials = new Credentials(password, store);
@@ -121,12 +125,36 @@ export function createApp({
     c.req.header('x-forwarded-proto') === 'https' || new URL(c.req.url).protocol === 'https:';
 
   app.onError((err, c) => {
+    const where = { method: c.req.method, path: c.req.path };
     if (err instanceof ValidationError || err instanceof ColorNoteError || err instanceof PasskeyError) {
+      log.info('request refused', { ...where, reason: err.message });
       return c.json({ error: err.message }, 400);
     }
-    if (err instanceof SyntaxError) return c.json({ error: 'invalid JSON' }, 400);
-    console.error(err);
+    if (err instanceof SyntaxError) {
+      log.info('request refused', { ...where, reason: 'invalid JSON' });
+      return c.json({ error: 'invalid JSON' }, 400);
+    }
+    log.error('request failed', { ...where, error: err });
     return c.json({ error: 'internal error' }, 500);
+  });
+
+  // One line per request. Health checks (every 30 s), the live connection and static files only with LOG_LEVEL=debug.
+  app.use('*', async (c, next) => {
+    const started = performance.now();
+    await next();
+    const path = c.req.path;
+    const quiet = !path.startsWith('/api/') || path === '/api/health' || path === '/api/events';
+    if (quiet && !log.enabled('debug')) return;
+    const status = c.res.status;
+    const fields = {
+      ms: Math.round(performance.now() - started),
+      ip: clientKey(c),
+      agent: shortAgent(c.req.header('user-agent')),
+    };
+    const line = `${c.req.method} ${path} ${status}`;
+    if (status >= 500) log.error(line, fields);
+    else if (quiet) log.debug(line, fields);
+    else log.info(line, fields);
   });
 
   app.use('/api/*', bodyLimit({ maxSize: 20 * 1024 * 1024 }));
@@ -180,6 +208,7 @@ export function createApp({
       // Signed in at the proxy (Authelia, Authentik…): open a session without the password.
       issueSession(c);
       authenticated = true;
+      log.info('signed in through the proxy', { user: proxyUser(c), ip: clientKey(c) });
     }
     return c.json({
       authenticated,
@@ -200,6 +229,7 @@ export function createApp({
     const input = typeof body?.password === 'string' ? body.password : '';
     if (!credentials.check(input)) {
       limiter.fail(key);
+      log.warn('login failed: wrong password', { ip: key, agent: shortAgent(c.req.header('user-agent')) });
       return c.json({ error: 'Password errada.' }, 401);
     }
     // With two-step verification on, the password alone is not enough.
@@ -207,11 +237,13 @@ export function createApp({
       if (!body?.code) return c.json({ error: 'Escreve o código da app autenticadora.', code_required: true }, 401);
       if (!credentials.checkTotp(body.code)) {
         limiter.fail(key);
+        log.warn('login failed: wrong two-step code', { ip: key });
         return c.json({ error: 'O código está errado.', code_required: true }, 401);
       }
     }
     limiter.reset(key);
     issueSession(c);
+    log.info('signed in with password', { ip: key, agent: shortAgent(c.req.header('user-agent')) });
     return c.json({ ok: true });
   });
 
@@ -227,10 +259,12 @@ export function createApp({
     } catch (err) {
       if (!(err instanceof PasskeyError || err instanceof ValidationError)) throw err;
       limiter.fail(key);
+      log.warn('passkey sign in failed', { ip: key, reason: err.message, origin: originOf(c) });
       return c.json({ error: 'Não foi possível entrar com esta passkey.' }, 401);
     }
     limiter.reset(key);
     issueSession(c);
+    log.info('signed in with passkey', { ip: key, agent: shortAgent(c.req.header('user-agent')) });
     return c.json({ ok: true });
   });
 
@@ -238,6 +272,7 @@ export function createApp({
     const verified = currentSession(c);
     if (verified?.kind === 'session') sessions.revoke(verified.session.id);
     deleteCookie(c, SESSION_COOKIE, { path: '/' });
+    log.info('signed out', { ip: clientKey(c) });
     return c.json({ ok: true });
   });
 
@@ -262,7 +297,8 @@ export function createApp({
     const keep = verified?.kind === 'session' ? verified.session.id : null;
     const epoch = (Number(store.getMeta('session_epoch') ?? 0) || 0) + 1;
     store.setMeta('session_epoch', String(epoch));
-    sessions.revokeOthers(keep, epoch);
+    const ended = sessions.revokeOthers(keep, epoch);
+    log.info('signed out the other devices', { sessions: ended });
     // An old-style cookie was just invalidated too: give this device a recorded session.
     if (!keep) issueSession(c);
     broadcast({ type: 'sessions' });
@@ -275,10 +311,12 @@ export function createApp({
   app.post('/api/passkeys/options', (c) => c.json(passkeys.registrationOptions(originOf(c))));
   app.post('/api/passkeys', async (c) => {
     const { public_key: _, ...passkey } = passkeys.register(await c.req.json(), originOf(c));
+    log.info('passkey created', { name: passkey.name });
     return c.json({ passkey }, 201);
   });
   app.delete('/api/passkeys/:id', (c) => {
     if (!passkeys.remove(c.req.param('id'))) return c.json({ error: 'not found' }, 404);
+    log.info('passkey deleted');
     return c.json({ ok: true });
   });
 
@@ -299,6 +337,7 @@ export function createApp({
   app.post('/api/totp/enable', async (c) => {
     const body = await c.req.json();
     credentials.enableTotp(typeof body?.code === 'string' ? body.code : '');
+    log.info('two-step verification turned on');
     return c.json({ ok: true });
   });
 
@@ -312,6 +351,7 @@ export function createApp({
       limiter.fail(key);
       throw err;
     }
+    log.info('two-step verification turned off');
     return c.json({ ok: true });
   });
 
@@ -326,6 +366,7 @@ export function createApp({
     }
     credentials.change(current, body?.password);
     sessions.setPassword(credentials.sessionTag());
+    log.info('password changed in the app; every device signed out');
     issueSession(c);
     broadcast({ type: 'sessions' });
     return c.json({ ok: true });
@@ -350,6 +391,7 @@ export function createApp({
   app.delete('/api/sessions/:id', (c) => {
     const id = c.req.param('id');
     if (!sessions.revoke(id)) return c.json({ error: 'not found' }, 404);
+    log.info('session ended from the list', { session: id.slice(0, 6) });
     const verified = currentSession(c);
     if (verified === null) deleteCookie(c, SESSION_COOKIE, { path: '/' });
     broadcast({ type: 'sessions' });
