@@ -19,12 +19,40 @@
   let error = $state('');
   let busy = $state(false);
   const supported = passkeysSupported();
+  let customPassword = $state(false);
+  let changing = $state(false);
+  let current = $state('');
+  let next = $state('');
+  let repeat = $state('');
+  let passwordError = $state('');
+
+  async function changePassword(e: SubmitEvent) {
+    e.preventDefault();
+    passwordError = '';
+    if (next !== repeat) {
+      passwordError = t('As duas passwords novas não são iguais.');
+      return;
+    }
+    busy = true;
+    const error = await store.changePassword(current, next);
+    busy = false;
+    if (error) {
+      passwordError = error;
+      return;
+    }
+    current = next = repeat = '';
+    changing = false;
+    notify(t('Password mudada. Os outros dispositivos têm de entrar outra vez.'));
+    await load();
+  }
 
   onMount(load);
 
   async function load() {
     try {
-      [sessions, passkeys] = await Promise.all([store.sessions(), store.passkeys()]);
+      let info: { custom: boolean };
+      [sessions, passkeys, info] = await Promise.all([store.sessions(), store.passkeys(), store.passwordInfo()]);
+      customPassword = info.custom;
       store.passkeysAvailable = passkeys.length > 0;
       error = '';
     } catch {
@@ -100,6 +128,27 @@
       <p class="info">{t('Este browser não suporta passkeys.')}</p>
     {/if}
 
+    <h3>{t('Password')}</h3>
+    <p class="info">
+      {customPassword
+        ? t('Mudada na app. Se a esqueceres, muda ANOTADO_PASSWORD no servidor para voltar a entrar.')
+        : t('É a definida em ANOTADO_PASSWORD no servidor.')}
+    </p>
+    {#if changing}
+      <form class="password" onsubmit={changePassword}>
+        <input type="password" autocomplete="current-password" placeholder={t('Password atual')} bind:value={current} required />
+        <input type="password" autocomplete="new-password" placeholder={t('Password nova (8 ou mais caracteres)')} minlength="8" bind:value={next} required />
+        <input type="password" autocomplete="new-password" placeholder={t('Repete a password nova')} minlength="8" bind:value={repeat} required />
+        {#if passwordError}<p class="error" role="alert">{passwordError}</p>{/if}
+        <div class="actions">
+          <button class="btn ghost" type="button" onclick={() => ((changing = false), (passwordError = ''))}>{t('Cancelar')}</button>
+          <button class="btn" type="submit" disabled={busy}>{t('Mudar a password')}</button>
+        </div>
+      </form>
+    {:else}
+      <button class="btn ghost" onclick={() => (changing = true)}><Icon name="key" size={18} /> {t('Mudar a password')}</button>
+    {/if}
+
     <h3>{t('Sessões abertas')}</h3>
     <ul>
       {#each sessions as session (session.id)}
@@ -173,6 +222,25 @@
 
   .name small {
     color: var(--text-2);
+  }
+
+  .password {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .password input {
+    padding: 9px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
   }
 
   .btn.small {

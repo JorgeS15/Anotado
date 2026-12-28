@@ -65,7 +65,7 @@ docker compose up -d
 
 | Variável           | Obrigatória | Descrição                                                                    |
 | ------------------ | ----------- | ---------------------------------------------------------------------------- |
-| `ANOTADO_PASSWORD` | sim         | Password de acesso. Mudá-la termina a sessão em todos os dispositivos.       |
+| `ANOTADO_PASSWORD` | sim         | Password de acesso inicial. Pode ser mudada na app (Menu → Segurança e sessões); mudar esta variável volta a dar-lhe prioridade, por exemplo se esqueceres a da app. |
 | `PORT`             | não         | Porta HTTP (por omissão `4008`).                                             |
 | `SESSION_SECRET`   | não         | Segredo das sessões. Se não for definido, é gerado e guardado na base de dados. |
 | `BACKUP_KEEP`      | não         | Quantos backups diários guardar (por omissão `30`; `0` desliga).             |

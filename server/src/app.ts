@@ -7,6 +7,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { LoginLimiter, SESSION_COOKIE, SESSION_MAX_AGE, Sessions, passwordMatches } from './auth.ts';
+import { Credentials } from './credentials.ts';
 import { addItems, createNote } from './automation.ts';
 import { backupPath, listBackups, readBackup } from './backup.ts';
 import { ColorNoteError, colorFor, noteIdFor, parseColorNote, type ColorNoteRecord } from './colornote.ts';
@@ -81,7 +82,8 @@ export function createApp({
 }: AppOptions) {
   const app = new Hono();
   const passkeys = new Passkeys(store);
-  const sessions = new Sessions(secret, password, store, Number(store.getMeta('session_epoch') ?? 0) || 0);
+  const credentials = new Credentials(password, store);
+  const sessions = new Sessions(secret, credentials.sessionTag(), store, Number(store.getMeta('session_epoch') ?? 0) || 0);
   const limiter = new LoginLimiter();
   const listeners = new Set<(event: ServerEvent) => void>();
 
@@ -175,7 +177,7 @@ export function createApp({
     }
     const body = await c.req.json().catch(() => ({}));
     const input = typeof body?.password === 'string' ? body.password : '';
-    if (!passwordMatches(input, password)) {
+    if (!credentials.check(input)) {
       limiter.fail(key);
       return c.json({ error: 'Password errada.' }, 401);
     }
@@ -248,6 +250,28 @@ export function createApp({
   });
   app.delete('/api/passkeys/:id', (c) => {
     if (!passkeys.remove(c.req.param('id'))) return c.json({ error: 'not found' }, 404);
+    return c.json({ ok: true });
+  });
+
+  /**
+   * Changes the login password. Every device is signed out, this one gets a new session.
+   * Changing ANOTADO_PASSWORD on the server later makes that one win again.
+   */
+  app.get('/api/password', (c) => c.json({ custom: credentials.custom }));
+
+  app.post('/api/password', async (c) => {
+    const key = clientKey(c);
+    if (limiter.blocked(key)) return c.json({ error: 'Demasiadas tentativas. Tenta novamente mais tarde.' }, 429);
+    const body = await c.req.json();
+    const current = typeof body?.current === 'string' ? body.current : '';
+    if (!credentials.check(current)) {
+      limiter.fail(key);
+      return c.json({ error: 'A password atual está errada.' }, 400);
+    }
+    credentials.change(current, body?.password);
+    sessions.setPassword(credentials.sessionTag());
+    issueSession(c);
+    broadcast({ type: 'sessions' });
     return c.json({ ok: true });
   });
 

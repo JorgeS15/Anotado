@@ -39,6 +39,10 @@ export class LegacySessions {
     this.epoch = epoch;
   }
 
+  setPassword(password: string) {
+    this.passwordTag = sha256(`anotado:${password}`).toString('hex').slice(0, 16);
+  }
+
   private sign(issued: number): string {
     // Epoch 0 keeps the signature of older versions, so upgrading does not sign anyone out.
     const data = this.epoch ? `${issued}:${this.passwordTag}:${this.epoch}` : `${issued}:${this.passwordTag}`;
@@ -147,6 +151,13 @@ export class Sessions {
 
   private sign(id: string): string {
     return createHmac('sha256', this.secret).update(`s:${id}:${this.passwordTag}`).digest('base64url');
+  }
+
+  /** After a password change: every cookie signed before stops working. */
+  setPassword(password: string) {
+    this.passwordTag = sha256(`anotado:${password}`).toString('hex').slice(0, 16);
+    this.legacy.setPassword(password);
+    this.store.deleteSessionsExcept(null);
   }
 
   create(userAgent = '', now = Date.now()): string {

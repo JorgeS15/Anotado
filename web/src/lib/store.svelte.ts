@@ -226,6 +226,21 @@ class NoteStore {
     await api(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
+  async passwordInfo(): Promise<{ custom: boolean }> {
+    return api<{ custom: boolean }>('/api/password');
+  }
+
+  /** Changes the password. Returns an error to show, or null. Other devices are signed out. */
+  async changePassword(current: string, password: string): Promise<string | null> {
+    try {
+      await api('/api/password', { method: 'POST', body: JSON.stringify({ current, password }) });
+      return null;
+    } catch (err) {
+      if (err instanceof HttpError && (err.status === 400 || err.status === 429)) return t(err.message);
+      return t('Não foi possível (sem ligação ao servidor?).');
+    }
+  }
+
   async passkeys(): Promise<PasskeyInfo[]> {
     return (await api<{ passkeys: PasskeyInfo[] }>('/api/passkeys')).passkeys;
   }

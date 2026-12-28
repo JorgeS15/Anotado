@@ -1,7 +1,7 @@
 import { expect, type Browser, type Page } from '@playwright/test';
 import { createCipheriv, createHash } from 'node:crypto';
 
-export const PASSWORD = 'segredo';
+export const PASSWORD = 'segredo-e2e';
 
 export async function login(page: Page, path = '/') {
   await page.goto(path);

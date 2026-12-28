@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { API_TOKEN } from '../playwright.config';
-import { card, login, newDevice } from './helpers';
+import { PASSWORD, card, login, newDevice } from './helpers';
 
 async function createChecklist(page: import('@playwright/test').Page, title: string, items: string[]) {
   await page.click('.fab-btn');
@@ -378,4 +378,31 @@ test('creates a passkey and signs in with it', async ({ page, context, browserNa
   page.once('dialog', (d) => d.accept());
   await page.click('.sheet [aria-label="Apagar passkey"]');
   await expect(page.locator('.sheet li', { hasText: 'Criada' })).toHaveCount(0);
+});
+
+test('changes the password in the app and back', async ({ page, browser }) => {
+  await login(page);
+  const phone = await newDevice(browser);
+  const change = async (current: string, next: string) => {
+    await page.click('[aria-label="Menu"]');
+    await page.click('text=Segurança e sessões');
+    await page.click('.sheet >> text=Mudar a password');
+    await page.fill('.sheet input[placeholder="Password atual"]', current);
+    await page.fill('.sheet input[placeholder^="Password nova"]', next);
+    await page.fill('.sheet input[placeholder="Repete a password nova"]', next);
+    await page.click('.sheet button[type=submit]');
+    await expect(page.locator('.toast')).toContainText('Password mudada');
+    await page.keyboard.press('Escape');
+  };
+  await change(PASSWORD, 'password-temporaria');
+  // Other devices are signed out; this one keeps working.
+  await expect(phone.page.locator('#password')).toBeVisible({ timeout: 20_000 });
+  await page.reload();
+  await expect(page.locator('.search input')).toBeVisible();
+  await phone.page.fill('#password', PASSWORD);
+  await phone.page.click('button[type=submit]');
+  await expect(phone.page.locator('.error')).toBeVisible();
+  // Put it back for the other tests.
+  await change('password-temporaria', PASSWORD);
+  await phone.context.close();
 });

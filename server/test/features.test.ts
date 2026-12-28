@@ -227,3 +227,44 @@ test('logging out removes the session from the list', async () => {
   assert.equal(store.listSessions().length, 0);
   assert.equal((await call('/api/notes', { headers: { cookie } })).status, 401);
 });
+
+test('changes the password in the app; changing ANOTADO_PASSWORD makes it win again', async () => {
+  const store = new Store(':memory:');
+  const make = (password: string) => {
+    const { app } = createApp({ store, password, secret: 'secret' });
+    const json = (path: string, body: unknown, cookie = '') =>
+      app.request(path, { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', cookie } });
+    const login = async (pw: string) => {
+      const res = await json('/api/login', { password: pw });
+      return res.status === 200 ? res.headers.get('set-cookie')!.split(';')[0] : null;
+    };
+    return { app, json, login };
+  };
+  let server = make('password-do-env');
+  const pc = (await server.login('password-do-env'))!;
+  const phone = (await server.login('password-do-env'))!;
+
+  assert.equal((await server.json('/api/password', { current: 'errada', password: 'nova-password' }, pc)).status, 400);
+  assert.equal((await server.json('/api/password', { current: 'password-do-env', password: 'curta' }, pc)).status, 400);
+  const changed = await server.json('/api/password', { current: 'password-do-env', password: 'nova-password' }, pc);
+  assert.equal(changed.status, 200);
+  const renewed = changed.headers.get('set-cookie')!.split(';')[0];
+
+  // Every other device is signed out; this one has a new session.
+  assert.equal((await server.app.request('/api/notes', { headers: { cookie: phone } })).status, 401);
+  assert.equal((await server.app.request('/api/notes', { headers: { cookie: pc } })).status, 401);
+  assert.equal((await server.app.request('/api/notes', { headers: { cookie: renewed } })).status, 200);
+  assert.equal(await server.login('password-do-env'), null);
+  assert.ok(await server.login('nova-password'));
+  assert.deepEqual(await (await server.app.request('/api/password', { headers: { cookie: renewed } })).json(), { custom: true });
+
+  // After a restart with the same ANOTADO_PASSWORD, the app password still wins.
+  server = make('password-do-env');
+  assert.ok(await server.login('nova-password'));
+  assert.equal(await server.login('password-do-env'), null);
+
+  // A new ANOTADO_PASSWORD (the way back in) wins again.
+  server = make('outra-do-env');
+  assert.ok(await server.login('outra-do-env'));
+  assert.equal(await server.login('nova-password'), null);
+});
