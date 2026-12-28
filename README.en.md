@@ -130,16 +130,20 @@ note), and a long press on its icon offers **new note** and **new checklist** sh
 
 ## Android app
 
-Besides the PWA there is an Android app (`anotado-X.Y.Z.apk`, attached to each
-[release](https://github.com/JorgeS15/Anotado/releases)). It opens your server full screen with
-Chrome's engine, so everything works as in the PWA: offline, reminders, sharing from other apps and
-icon shortcuts. The first time, it asks for your server's address (and checks it is an Anotado
-server); a long press on the icon → **Change server** switches to another one.
+The [release APK](https://github.com/JorgeS15/Anotado/releases) bundles the interface and uses
+Android System WebView. Keep WebView up to date. No separate browser is required.
 
-The Docker image knows the official app's fingerprint and serves it in `/.well-known/assetlinks.json`,
-which lets the app open without Chrome's address bar. Repository maintainers set the signing key once
-as the `ANDROID_KEYSTORE` (base64 of the .jks) and `ANDROID_KEYSTORE_PASSWORD` secrets; your own build
-of the app needs its fingerprint in `ANDROID_CERT_FINGERPRINTS`.
+Enter your server's HTTPS origin (e.g. `notes.example.com`), sign in with your password and wait
+for the initial sync. You can reopen the app, read, create and edit notes offline. Open the app
+again when connected to sync changes. Long-press the icon and choose **Change server** to switch.
+
+The app has its own storage. Sync pending browser edits before switching from the previous version.
+Browser sessions and unsent edits do not transfer. Sync before clearing data or uninstalling.
+Interface updates require a new APK. Use the PWA for Web Push notifications.
+
+To build, run `npm ci && npm run build:android` in `web/`, then `gradle assembleDebug` in `android/`.
+For signed releases, configure the `ANDROID_KEYSTORE` (base64 of the .jks) and
+`ANDROID_KEYSTORE_PASSWORD` repository secrets.
 
 ## Reminders
 
@@ -200,7 +204,7 @@ cd web && npm install && npm run dev
 ```
 server/   API (Hono + Node's built-in SQLite), auth, real-time events; serves the frontend
 web/      Frontend (Svelte 5 + Vite + PWA), stores notes in IndexedDB for offline use
-android/  Android app (Trusted Web Activity) that opens the chosen server
+android/  Android app with a bundled WebView interface
 e2e/      End-to-end tests (Playwright)
 ```
 

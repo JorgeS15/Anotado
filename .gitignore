@@ -7,3 +7,5 @@ test-results/
 playwright-report/
 notes.md
 e2e/pw.local.config.ts
+
+/web/dist-android/

@@ -13,4 +13,5 @@
     <string name="shortcut_note">Nova nota</string>
     <string name="shortcut_checklist">Nova checklist</string>
     <string name="shortcut_server">Mudar de servidor</string>
+    <string name="web_error">O WebView do sistema Android está indisponível. Ativa-o ou atualiza-o e tenta novamente.</string>
 </resources>

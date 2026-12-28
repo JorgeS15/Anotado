@@ -21,15 +21,16 @@ object Launch {
         // A real server name has a dot (notas.exemplo.pt); "localhost" is the one exception.
         if (!host.contains('.') && host != "localhost") return null
         val port = if (uri.port != -1) ":${uri.port}" else ""
-        val path = uri.rawPath?.trimEnd('/') ?: ""
-        return "https://${uri.host}$port$path"
+        // The embedded frontend uses root-relative URLs for assets and /api/.
+        if (!uri.rawPath.isNullOrEmpty() || uri.rawUserInfo != null || uri.port > 65535) return null
+        return "https://${uri.host}$port"
     }
 
     private fun encode(text: String) = URLEncoder.encode(text, "UTF-8").replace("+", "%20")
 
     /** The page of the web app to open for a launch: a shortcut's path, a share, or the home page. */
     fun pathFor(extraPath: String?, isShare: Boolean, subject: String?, text: String?): String {
-        if (extraPath != null && extraPath.startsWith("/")) return extraPath
+        if (extraPath == "/?new=text" || extraPath == "/?new=checklist") return extraPath
         if (isShare) return "/share?title=${encode(subject ?: "")}&text=${encode(text ?: "")}"
         return "/"
     }

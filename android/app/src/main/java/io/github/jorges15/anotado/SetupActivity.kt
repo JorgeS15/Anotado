@@ -34,8 +34,8 @@ class SetupActivity : Activity() {
         val server = Server.get(this)
         // Shortcut extras are strings ("true"); other callers may send a boolean.
         val change = intent.getStringExtra(EXTRA_CHANGE) == "true" || intent.getBooleanExtra(EXTRA_CHANGE, false)
-        if (server != null && !change) {
-            open(pathFor(intent))
+        if (server != null && !change && Server.normalize(server) == server) {
+            open(server, pathFor(intent))
             return
         }
         buildForm(server)
@@ -43,15 +43,45 @@ class SetupActivity : Activity() {
 
     /** Where in the web app this launch should go. */
     private fun pathFor(intent: Intent): String = Launch.pathFor(
-        intent.getStringExtra(MainActivity.EXTRA_PATH),
+        intent.getStringExtra("path"),
         intent.action == Intent.ACTION_SEND,
         intent.getStringExtra(Intent.EXTRA_SUBJECT),
         intent.getStringExtra(Intent.EXTRA_TEXT),
     )
 
-    private fun open(path: String) {
-        startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PATH, path))
-        finish()
+    private fun open(server: String, path: String) {
+        val page = try {
+            NotesView(this, server)
+        } catch (_: RuntimeException) {
+            buildForm(server)
+            error.text = getString(R.string.web_error)
+            return
+        }
+        notes = page
+        setContentView(page)
+        Server.set(this, server)
+        page.loadUrl(server + path)
+    }
+
+    private var notes: NotesView? = null
+
+    @Deprecated("WebView history")
+    override fun onBackPressed() {
+        val page = notes
+        if (page != null && page.canGoBack()) page.goBack() else moveTaskToBack(true)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (notes != null) android.webkit.CookieManager.getInstance().flush()
+    }
+
+    override fun onDestroy() {
+        notes?.let {
+            (it.parent as? android.view.ViewGroup)?.removeView(it)
+            it.destroy()
+        }
+        super.onDestroy()
     }
 
     private fun dp(value: Int) =
@@ -146,6 +176,7 @@ class SetupActivity : Activity() {
     }
 
     private fun submit() {
+        if (!button.isEnabled) return
         val url = Server.normalize(input.text.toString())
         if (url == null) {
             error.text = getString(R.string.setup_invalid)
@@ -157,11 +188,11 @@ class SetupActivity : Activity() {
         Thread {
             val ok = Server.check(url)
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 button.isEnabled = true
                 button.text = getString(R.string.setup_button)
                 if (ok) {
-                    Server.set(this, url)
-                    open("/")
+                    open(url, pathFor(intent))
                 } else {
                     error.text = getString(R.string.setup_unreachable)
                 }

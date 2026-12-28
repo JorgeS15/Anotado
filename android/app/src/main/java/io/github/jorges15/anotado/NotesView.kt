@@ -1,0 +1,68 @@
+package io.github.jorges15.anotado
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.*
+import java.io.ByteArrayInputStream
+import java.io.IOException
+
+/** Load the packaged UI at the configured HTTPS origin. Only the API needs a network. */
+@SuppressLint("SetJavaScriptEnabled")
+class NotesView(context: Context, server: String) : WebView(context) {
+    private val files = context.assets
+    private val origin = android.net.Uri.parse(server).encodedAuthority
+    private val names = setOf("index.html", "favicon.svg", "apple-touch-icon.png") +
+        files.list("assets").orEmpty().map { "assets/$it" }
+
+    init {
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        }
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        setOnApplyWindowInsetsListener { view, insets ->
+            @Suppress("DEPRECATION")
+            view.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
+                insets.systemWindowInsetRight, insets.systemWindowInsetBottom)
+            insets
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val url = request.url
+                if (url.scheme != "https" || url.encodedAuthority != origin) return blocked()
+                val path = url.encodedPath ?: return blocked()
+                if (!request.isForMainFrame && path.startsWith("/api/")) return null
+                if (request.method != "GET") return blocked()
+                val name = if (request.isForMainFrame && path in setOf("/", "/share")) {
+                    "index.html"
+                } else path.removePrefix("/")
+                if (name !in names) return blocked()
+                val mime = when (name.substringAfterLast('.')) {
+                    "html" -> "text/html"
+                    "js" -> "application/javascript"
+                    "css" -> "text/css"
+                    "png" -> "image/png"
+                    "svg" -> "image/svg+xml"
+                    "woff2" -> "font/woff2"
+                    else -> return blocked()
+                }
+                val headers = mapOf(
+                    "Cache-Control" to "no-store",
+                    "Referrer-Policy" to "no-referrer",
+                    "Content-Security-Policy" to "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'"
+                )
+                return try {
+                    WebResourceResponse(mime, "UTF-8", 200, "OK", headers, files.open(name))
+                } catch (_: IOException) { blocked() }
+            }
+        }
+    }
+
+    private fun blocked() = WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+        emptyMap(), ByteArrayInputStream(byteArrayOf()))
+}

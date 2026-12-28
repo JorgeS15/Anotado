@@ -9,11 +9,13 @@ class LaunchTest {
     fun normalizesServerAddresses() {
         assertEquals("https://notas.exemplo.pt", Launch.normalize("notas.exemplo.pt"))
         assertEquals("https://notas.exemplo.pt", Launch.normalize("  https://notas.exemplo.pt/  "))
-        assertEquals("https://exemplo.pt:8443/anotado", Launch.normalize("https://exemplo.pt:8443/anotado/"))
+        assertEquals("https://exemplo.pt:8443", Launch.normalize("https://exemplo.pt:8443/"))
     }
 
     @Test
     fun refusesAddressesThatCannotWork() {
+        assertNull(Launch.normalize("https://exemplo.pt/anotado/"))
+        assertNull(Launch.normalize("https://user@exemplo.pt"))
         assertNull(Launch.normalize(""))
         assertNull(Launch.normalize("http://notas.exemplo.pt"))
         assertNull(Launch.normalize("notas exemplo"))
@@ -26,7 +28,8 @@ class LaunchTest {
         assertEquals("/share?title=Ol%C3%A1&text=V%C3%AA%20isto%20https%3A%2F%2Fx.pt", Launch.pathFor(null, true, "Olá", "Vê isto https://x.pt"))
         assertEquals("/share?title=&text=", Launch.pathFor(null, true, null, null))
         assertEquals("/", Launch.pathFor(null, false, null, null))
-        // Only paths on the server, never another address.
+        // Intents from other apps cannot navigate to arbitrary server paths.
+        assertEquals("/", Launch.pathFor("/api/session", false, null, null))
         assertEquals("/", Launch.pathFor("https://outro.site", false, null, null))
     }
 }

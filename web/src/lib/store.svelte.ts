@@ -36,6 +36,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (typeof init?.body === 'string') headers['Content-Type'] = 'application/json';
   const res = await fetch(path, {
     ...init,
+    ...(import.meta.env.MODE === 'embedded' && path === '/api/session'
+      ? { signal: AbortSignal.timeout(5000) } : {}),
     credentials: 'same-origin',
     headers: { ...headers, ...(init?.headers as Record<string, string>) },
   });

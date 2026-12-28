@@ -1,8 +1,9 @@
 // Fails if a text passed to t() or tn() has no English translation.
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../src/', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../src/', import.meta.url));
 const dictionary = readFileSync(join(root, 'lib/i18n-en.ts'), 'utf8');
 const known = new Set([...dictionary.matchAll(/^\s+("(?:[^"\\]|\\.)*"): /gm)].map((m) => JSON.parse(m[1])));
 
