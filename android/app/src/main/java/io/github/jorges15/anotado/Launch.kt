@@ -7,15 +7,19 @@ import java.net.URLEncoder
 object Launch {
     /** "notas.exemplo.pt" or "https://notas.exemplo.pt/" become "https://notas.exemplo.pt". Null if invalid. */
     fun normalize(input: String): String? {
-        var text = input.trim().trimEnd('/')
+        var text = input.trim()
         if (text.isEmpty() || text.any { it.isWhitespace() }) return null
+        // Add the scheme before trimming slashes, so "https://" alone stays invalid.
         if (!text.contains("://")) text = "https://$text"
         val uri = try {
             URI(text)
         } catch (e: Exception) {
             return null
         }
-        if (uri.scheme != "https" || uri.host.isNullOrEmpty()) return null
+        val host = uri.host
+        if (uri.scheme != "https" || host.isNullOrEmpty()) return null
+        // A real server name has a dot (notas.exemplo.pt); "localhost" is the one exception.
+        if (!host.contains('.') && host != "localhost") return null
         val port = if (uri.port != -1) ":${uri.port}" else ""
         val path = uri.rawPath?.trimEnd('/') ?: ""
         return "https://${uri.host}$port$path"
