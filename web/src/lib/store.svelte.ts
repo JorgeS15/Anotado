@@ -136,14 +136,18 @@ class NoteStore {
   private liveChanges = new Map<string, number>();
   private pulls = 0;
 
+  private async loadLocal() {
+    const [stored, outbox] = await Promise.all([values<Note>(notesDb), entries<string, OutboxEntry>(outboxDb)]);
+    const map: Record<string, Note> = {};
+    for (const note of stored) map[note.id] = note;
+    this.notes = map;
+    for (const [id] of outbox) this.outboxIds.add(id);
+    this.pending = this.outboxIds.size;
+  }
+
   async init() {
     try {
-      const [stored, outbox] = await Promise.all([values<Note>(notesDb), entries<string, OutboxEntry>(outboxDb)]);
-      const map: Record<string, Note> = {};
-      for (const note of stored) map[note.id] = note;
-      this.notes = map;
-      for (const [id] of outbox) this.outboxIds.add(id);
-      this.pending = this.outboxIds.size;
+      await this.loadLocal();
     } catch (err) {
       console.warn('IndexedDB indisponível', err);
     }
@@ -495,19 +499,24 @@ class NoteStore {
   }
 
   /** Fetches the full server state and reconciles it with local data. */
-  async pull() {
+  async pull(background = false) {
     const startedAt = this.liveSeq;
     // Changed by a live event after the request started: the response is older than what we have.
     const newer = (id: string) => (this.liveChanges.get(id) ?? 0) > startedAt;
     let serverNotes: Note[];
     this.pulls++;
     try {
-      serverNotes = (await api<{ notes: Note[] }>('/api/notes')).notes;
+      serverNotes = (await api<{ notes: Note[] }>('/api/notes', background ? {
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000),
+      } : undefined)).notes;
+      if (!Array.isArray(serverNotes) || serverNotes.some((n) => !n || typeof n.id !== 'string'
+          || !Number.isFinite(n.updated_at) || typeof n.title !== 'string')) throw new Error('Invalid notes');
+      if (background && (this.auth !== 'yes' || !hadAuth())) return false;
       this.online = true;
     } catch (err) {
       if (err instanceof HttpError && err.status === 401) this.setAuth(false);
       else this.online = false;
-      return;
+      return false;
     } finally {
       this.pulls--;
     }
@@ -534,7 +543,38 @@ class NoteStore {
         notesDb,
       ),
       delMany(removed, notesDb),
-    ]).catch(() => {});
+    ]).catch((err) => {
+      if (background) throw err;
+    });
+    return true;
+  }
+
+  /** WorkManager receives changes only. Do not start SSE, renew a session or send the outbox. */
+  async backgroundPull(cold: boolean): Promise<'ok' | 'retry' | 'logout'> {
+    if (cold) {
+      if (!hadAuth()) return 'logout';
+      await this.loadLocal();
+      this.auth = 'yes';
+    }
+    if (this.auth === 'unknown') return 'retry';
+    if (this.auth !== 'yes' || !hadAuth()) return 'logout';
+    if (!(await this.pull(true))) return hadAuth() ? 'retry' : 'logout';
+    if (!settingsPending()) {
+      const before = this.settings;
+      try {
+        const settings = await api<Settings>('/api/settings', {
+          cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000),
+        });
+        if (this.auth === 'yes' && before === this.settings && settings?.color_names) this.applySettings(settings);
+      } catch (err) {
+        if (err instanceof HttpError && err.status === 401) {
+          this.setAuth(false);
+          return 'logout';
+        }
+        // Notes have already been committed. Retry settings on the next pass.
+      }
+    }
+    return hadAuth() ? 'ok' : 'logout';
   }
 
   private applyRemote(note: Note, force = false) {

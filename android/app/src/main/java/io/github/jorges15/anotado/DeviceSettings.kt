@@ -59,8 +59,23 @@ class DeviceSettings(private val host: SetupActivity, private val lock: AppLock)
         if (Build.VERSION.SDK_INT >= 31) {
             rows.add(host.getString(if (Reminders.exact(host)) R.string.exact_on else R.string.exact_off))
         }
+        val syncIndex = rows.size
+        val last = SyncWorker.lastSuccess(host)
+        val label = when {
+            !SyncWorker.enabled(host) -> host.getString(R.string.sync_off)
+            last == 0L -> host.getString(R.string.sync_on)
+            else -> host.getString(R.string.sync_last, java.text.DateFormat.getDateTimeInstance(
+                java.text.DateFormat.SHORT, java.text.DateFormat.SHORT
+            ).format(java.util.Date(last)))
+        }
+        rows.add(label)
         dialog = AlertDialog.Builder(host).setTitle(R.string.device_settings)
             .setItems(rows.toTypedArray()) { _, index ->
+                if (index == syncIndex) {
+                    SyncWorker.toggle(host)
+                    host.window.decorView.post { if (!host.isDestroyed && !lock.locked) show() }
+                    return@setItems
+                }
                 when (index) {
                     0 -> lock.toggle()
                     1 -> if (allowed) openNotifications() else notifications(false)

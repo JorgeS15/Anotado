@@ -3,6 +3,8 @@ import { registerSW } from 'virtual:pwa-register';
 import App from './App.svelte';
 import { listenForInstall, pwa } from './lib/pwa.svelte';
 import './app.css';
+import { reminderAgenda, device, embedded } from './lib/android';
+import { store } from './lib/store.svelte';
 
 if (import.meta.env.MODE !== 'embedded') {
   listenForInstall();
@@ -20,4 +22,19 @@ if (import.meta.env.MODE !== 'embedded') {
   });
 }
 
-export default mount(App, { target: document.getElementById('app')! });
+const workerPage = embedded && location.pathname === '/android-sync';
+if (embedded) {
+  window.anotadoPull = async (token) => {
+    const prefix = 'pull:' + token + ':';
+    try {
+      const status = await store.backgroundPull(workerPage);
+      device(prefix + (status === 'ok' ? reminderAgenda(store.notes) : status));
+    } catch {
+      device(prefix + 'retry');
+    }
+  };
+}
+
+// A background page only reads the local database and the authenticated API.
+if (workerPage) device('ready');
+else mount(App, { target: document.getElementById('app')! });

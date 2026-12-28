@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { device, embedded } from './lib/android';
+  import { reminderAgenda, device, embedded } from './lib/android';
   import { locale, t, tn } from './lib/i18n';
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
@@ -85,9 +85,8 @@
       device('logout');
       return;
     }
-    const schedule = JSON.stringify(Object.values(store.notes)
-      .filter((n) => n.deleted_at == null && n.reminder_at != null)
-      .map((n) => ({ id: n.id, at: n.reminder_at, title: n.title.trim().slice(0, 100) })));
+    if (!previousAgenda) device('login');
+    const schedule = reminderAgenda(store.notes);
     if (schedule !== previousAgenda) {
       previousAgenda = schedule;
       device(schedule);

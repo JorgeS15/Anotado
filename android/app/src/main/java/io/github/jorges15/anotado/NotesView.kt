@@ -1,6 +1,7 @@
 package io.github.jorges15.anotado
 
 import android.annotation.SuppressLint
+import android.content.Context
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import android.webkit.*
@@ -9,7 +10,14 @@ import java.io.IOException
 
 /** Load the packaged UI at the configured HTTPS origin. Only the API needs a network. */
 @SuppressLint("SetJavaScriptEnabled")
-class NotesView(host: SetupActivity, server: String) : WebView(host) {
+class NotesView(context: Context, server: String) : WebView(context) {
+    private val host = context as? SetupActivity
+    var onPull: ((String) -> Unit)? = null
+
+    fun pull(token: String) {
+        evaluateJavascript("window.anotadoPull?.('$token')", null)
+    }
+
     private val files = context.assets
     private val origin = android.net.Uri.parse(server).encodedAuthority
     private val names = setOf("index.html", "favicon.svg", "apple-touch-icon.png") +
@@ -35,13 +43,16 @@ class NotesView(host: SetupActivity, server: String) : WebView(host) {
         }
         WebViewCompat.addWebMessageListener(this, "AnotadoDevice", setOf(server)) { _, message, _, main, _ ->
             if (main && message.type == androidx.webkit.WebMessageCompat.TYPE_STRING) {
-                message.data?.let { host.deviceMessage(this, server, it) }
+                message.data?.let { data ->
+                    if (data.startsWith("pull:") || host == null) onPull?.invoke(data)
+                    else host.deviceMessage(this, server, data)
+                }
             }
         }
         webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
-                    host.externalLink(request.url)
+                    host?.externalLink(request.url)
                 }
                 return true
             }
@@ -50,9 +61,14 @@ class NotesView(host: SetupActivity, server: String) : WebView(host) {
                 val url = request.url
                 if (url.scheme != "https" || url.encodedAuthority != origin) return blocked()
                 val path = url.encodedPath ?: return blocked()
-                if (!request.isForMainFrame && path.startsWith("/api/")) return null
+                if (host == null && request.method != "GET") return blocked()
+                if (!request.isForMainFrame && path.startsWith("/api/")) {
+                    if (host == null && path != "/api/notes" && path != "/api/settings") return blocked()
+                    return null
+                }
                 if (request.method != "GET") return blocked()
-                val name = if (request.isForMainFrame && path in setOf("/", "/share")) {
+                val entry = if (host == null) path == "/android-sync" else path == "/" || path == "/share"
+                val name = if (request.isForMainFrame && entry) {
                     "index.html"
                 } else path.removePrefix("/")
                 if (name !in names) return blocked()

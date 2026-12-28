@@ -147,6 +147,17 @@ from the background. The lock hides note titles in alerts. It does not replace s
 encrypt the database. Back dismisses the active menu, dialog or editor first. Android handles
 external links in a separate app.
 
+### Android background sync
+
+After sign-in, WorkManager checks for changes to notes and shared settings every 15 minutes
+when connected. Android can delay runs to save battery. The app updates local alarms while
+closed. A reminder created on another device shortly before it is due may arrive too late.
+
+Background sync only receives data. Pending local edits are preserved and sent by the normal
+sync when the app is opened online. Use **Menu → Android settings** to disable the job or
+check the last successful run. Signing out or changing servers cancels the previous job.
+After a force stop, reopen the app.
+
 To build, run `npm ci && npm run build:android` in `web/`, then `gradle assembleDebug` in `android/`.
 For signed releases, configure the `ANDROID_KEYSTORE` (base64 of the .jks) and
 `ANDROID_KEYSTORE_PASSWORD` repository secrets.

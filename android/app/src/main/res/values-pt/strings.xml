@@ -30,4 +30,7 @@
     <string name="exact_off">Permitir alarmes exatos para evitar atrasos</string>
     <string name="no_handler">Nenhuma app disponível para abrir esta ligação.</string>
     <string name="reminders_off">Notificações desligadas. Verifica as definições Android.</string>
+    <string name="sync_on">Sincronização em segundo plano · ativa (15 min)</string>
+    <string name="sync_off">Sincronização em segundo plano · desligada</string>
+    <string name="sync_last">Sincronização em segundo plano · última verificação %1$s</string>
 </resources>

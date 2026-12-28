@@ -111,7 +111,11 @@ class SetupActivity : FragmentActivity() {
                 val upcoming = Reminders.replace(this, entries)
                 if (foreground && !lock.locked && upcoming) device.notifications(automatic = true)
             }
-            data == "logout" -> Reminders.clear(this)
+            data == "login" -> SyncWorker.schedule(this)
+            data == "logout" -> {
+                SyncWorker.cancel(this)
+                Reminders.clear(this)
+            }
             foreground && !lock.locked && data == "settings" -> device.show()
             foreground && !lock.locked && data == "permission" -> device.notifications(automatic = false)
         }
@@ -128,7 +132,11 @@ class SetupActivity : FragmentActivity() {
         pageReady = false
         notes = page
         setContentView(page)
-        if (Server.get(this) != server) Reminders.clear(this)
+        SyncWorker.attach(page)
+        if (Server.get(this) != server) {
+            SyncWorker.cancel(this)
+            Reminders.clear(this)
+        }
         Server.set(this, server)
         page.loadUrl(server + path)
     }
@@ -182,6 +190,7 @@ class SetupActivity : FragmentActivity() {
 
     override fun onDestroy() {
         notes?.let {
+            SyncWorker.detach(it)
             (it.parent as? android.view.ViewGroup)?.removeView(it)
             it.destroy()
         }

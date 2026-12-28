@@ -31,4 +31,7 @@
     <string name="exact_off">Allow exact alarms to avoid delays</string>
     <string name="no_handler">No app available to open this link.</string>
     <string name="reminders_off">Notifications are off. Check Android settings.</string>
+    <string name="sync_on">Background sync · on (15 min)</string>
+    <string name="sync_off">Background sync · off</string>
+    <string name="sync_last">Background sync · last check %1$s</string>
 </resources>

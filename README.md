@@ -203,6 +203,18 @@ a app e ao voltar do segundo plano e oculta os títulos nos avisos. Não substit
 do servidor nem encripta a base de dados. O botão Voltar fecha primeiro o menu, diálogo ou editor
 ativo. As ligações externas abrem na aplicação escolhida pelo Android.
 
+### Sincronização em segundo plano no Android
+
+Após iniciares sessão, o WorkManager procura alterações às notas e definições partilhadas
+a cada 15 minutos, quando há ligação. O Android pode adiar a execução para poupar bateria.
+A app recebe alterações mesmo fechada e atualiza os alarmes locais. Se um lembrete for criado
+noutro dispositivo pouco antes da hora marcada, pode não chegar a tempo.
+
+A tarefa só recebe dados. As alterações locais pendentes ficam protegidas e são enviadas pela
+sincronização normal ao abrir a app com rede. Em **Menu → Definições Android** podes desligar
+a tarefa ou consultar a última verificação bem-sucedida. Terminar sessão ou mudar de servidor
+cancela a tarefa anterior. Depois de uma paragem forçada, volta a abrir a app.
+
 Para compilar localmente, executa `npm ci && npm run build:android` em `web/`, depois
 `gradle assembleDebug` em `android/`.
 
