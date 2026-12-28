@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import qrcode from 'qrcode-generator';
   import { t } from '../lib/i18n';
   import { PasskeyCancelled, describeDevice, deviceName, passkeysSupported, registerPasskey } from '../lib/passkeys';
   import { store } from '../lib/store.svelte';
@@ -20,6 +21,52 @@
   let busy = $state(false);
   const supported = passkeysSupported();
   let customPassword = $state(false);
+  let totp = $state(false);
+  let setup = $state<{ secret: string; uri: string; svg: string } | null>(null);
+  let totpCode = $state('');
+  let totpPassword = $state('');
+  let disabling = $state(false);
+  let totpError = $state('');
+
+  async function startTotp() {
+    totpError = '';
+    try {
+      const { secret, uri } = await store.totpSetup();
+      const qr = qrcode(0, 'M');
+      qr.addData(uri);
+      qr.make();
+      setup = { secret, uri, svg: qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true }) };
+    } catch {
+      notify(t('Não foi possível (sem ligação ao servidor?).'));
+    }
+  }
+
+  async function confirmTotp(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    totpError = (await store.totpEnable(totpCode)) ?? '';
+    busy = false;
+    if (totpError) return;
+    setup = null;
+    totpCode = '';
+    notify(t('Verificação em dois passos ativada.'));
+    await load();
+  }
+
+  async function disableTotp(e: SubmitEvent) {
+    e.preventDefault();
+    busy = true;
+    totpError = (await store.totpDisable(totpPassword)) ?? '';
+    busy = false;
+    if (totpError) return;
+    disabling = false;
+    totpPassword = '';
+    notify(t('Verificação em dois passos desativada.'));
+    await load();
+  }
+
+  /** The secret in groups of four, easier to type. */
+  const grouped = (secret: string) => secret.replace(/(.{4})/g, '$1 ').trim();
   let changing = $state(false);
   let current = $state('');
   let next = $state('');
@@ -50,9 +97,10 @@
 
   async function load() {
     try {
-      let info: { custom: boolean };
+      let info: { custom: boolean; totp: boolean };
       [sessions, passkeys, info] = await Promise.all([store.sessions(), store.passkeys(), store.passwordInfo()]);
       customPassword = info.custom;
+      totp = info.totp;
       store.passkeysAvailable = passkeys.length > 0;
       error = '';
     } catch {
@@ -149,6 +197,41 @@
       <button class="btn ghost" onclick={() => (changing = true)}><Icon name="key" size={18} /> {t('Mudar a password')}</button>
     {/if}
 
+    <h3>{t('Verificação em dois passos')}</h3>
+    <p class="info">
+      {totp
+        ? t('Ativa: ao entrar com a password, a app autenticadora dá o segundo código. As passkeys não precisam dele.')
+        : t('Pede também um código de uma app autenticadora (Google Authenticator, Aegis, 1Password…) ao entrar com a password.')}
+    </p>
+    {#if totpError && !setup && !disabling}<p class="error" role="alert">{totpError}</p>{/if}
+    {#if setup}
+      <form class="password" onsubmit={confirmTotp}>
+        <p class="info">{t('Lê o código QR com a app autenticadora, ou escreve a chave, e confirma com o código que a app mostra.')}</p>
+        <!-- The SVG is generated here, from the server's otpauth link. -->
+        <div class="qr">{@html setup.svg}</div>
+        <a class="key" href={setup.uri}>{grouped(setup.secret)}</a>
+        <input inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder={t('Código de 6 dígitos')} bind:value={totpCode} required />
+        {#if totpError}<p class="error" role="alert">{totpError}</p>{/if}
+        <div class="actions">
+          <button class="btn ghost" type="button" onclick={() => ((setup = null), (totpError = ''))}>{t('Cancelar')}</button>
+          <button class="btn" type="submit" disabled={busy}>{t('Ativar')}</button>
+        </div>
+      </form>
+    {:else if disabling}
+      <form class="password" onsubmit={disableTotp}>
+        <input type="password" autocomplete="current-password" placeholder={t('Password')} bind:value={totpPassword} required />
+        {#if totpError}<p class="error" role="alert">{totpError}</p>{/if}
+        <div class="actions">
+          <button class="btn ghost" type="button" onclick={() => ((disabling = false), (totpError = ''))}>{t('Cancelar')}</button>
+          <button class="btn" type="submit" disabled={busy}>{t('Desativar')}</button>
+        </div>
+      </form>
+    {:else if totp}
+      <button class="btn ghost" onclick={() => (disabling = true)}>{t('Desativar')}</button>
+    {:else}
+      <button class="btn ghost" onclick={startTotp}><Icon name="shield" size={18} /> {t('Ativar verificação em dois passos')}</button>
+    {/if}
+
     <h3>{t('Sessões abertas')}</h3>
     <ul>
       {#each sessions as session (session.id)}
@@ -235,6 +318,30 @@
     border-radius: 10px;
     border: 1px solid var(--border);
     background: var(--bg);
+  }
+
+  .qr {
+    width: 180px;
+    align-self: center;
+    padding: 8px;
+    border-radius: 10px;
+    background: #fff;
+  }
+
+  .qr :global(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .key {
+    align-self: center;
+    font-family: ui-monospace, monospace;
+    font-size: 0.9rem;
+    letter-spacing: 0.05em;
+    color: inherit;
+    word-break: break-all;
+    text-align: center;
   }
 
   .actions {

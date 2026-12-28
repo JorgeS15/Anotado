@@ -8,6 +8,7 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 ### Added
 - **Entrar com passkey**: impressão digital, rosto ou PIN do telemóvel, sem escrever a password (Menu → Segurança e sessões → Criar passkey). A password continua a funcionar. Verificado no servidor com o `node:crypto`, sem dependências novas.
 - **Mudar a password na app** (Menu → Segurança e sessões). A nova fica guardada na base de dados (scrypt) e termina a sessão nos outros dispositivos. Se a esqueceres, mudar `ANOTADO_PASSWORD` no servidor volta a dar-lhe prioridade.
+- **Verificação em dois passos (TOTP)**: com ela ativa, entrar com a password pede também o código de uma app autenticadora (Google Authenticator, Aegis, 1Password…), configurada com um código QR. Cada código só serve uma vez; as passkeys não precisam dele. Mudar `ANOTADO_PASSWORD` no servidor desliga-a, para quem perder o telemóvel.
 - **Lista de sessões** (Menu → Segurança e sessões): cada dispositivo com sessão aberta, com o browser, o sistema e o último acesso, e um botão para terminar só essa sessão. "Terminar todas as outras" passou para este ecrã.
 
 ### Changed

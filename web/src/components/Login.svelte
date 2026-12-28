@@ -4,6 +4,7 @@
   import { store } from '../lib/store.svelte';
 
   let password = $state('');
+  let code = $state('');
   let error = $state('');
   let busy = $state(false);
 
@@ -11,9 +12,11 @@
     e.preventDefault();
     if (!password || busy) return;
     busy = true;
-    error = (await store.login(password)) ?? '';
+    error = (await store.login(password, store.codeRequired ? code : undefined)) ?? '';
     busy = false;
-    if (error) password = '';
+    if (error && !store.codeRequired) password = '';
+    if (error) code = '';
+    if (store.codeRequired) requestAnimationFrame(() => document.getElementById('code')?.focus());
   }
 
   const canUsePasskey = passkeysSupported();
@@ -39,6 +42,16 @@
       autocomplete="current-password"
       autofocus
       bind:value={password} />
+    {#if store.codeRequired}
+      <label class="sr-only" for="code">{t('Código da app autenticadora')}</label>
+      <input
+        id="code"
+        inputmode="numeric"
+        autocomplete="one-time-code"
+        maxlength="6"
+        placeholder={t('Código de 6 dígitos')}
+        bind:value={code} />
+    {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="btn" type="submit" disabled={busy}>{busy ? t('A entrar…') : t('Entrar')}</button>
     {#if canUsePasskey && store.passkeysAvailable}

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { API_TOKEN } from '../playwright.config';
-import { PASSWORD, card, login, newDevice } from './helpers';
+import { PASSWORD, card, login, newDevice, totpCode } from './helpers';
 
 async function createChecklist(page: import('@playwright/test').Page, title: string, items: string[]) {
   await page.click('.fab-btn');
@@ -405,4 +405,38 @@ test('changes the password in the app and back', async ({ page, browser }) => {
   // Put it back for the other tests.
   await change('password-temporaria', PASSWORD);
   await phone.context.close();
+});
+
+test('two-step verification asks for the authenticator code at sign in', async ({ page, browser }) => {
+  await login(page);
+  await page.click('[aria-label="Menu"]');
+  await page.click('text=Segurança e sessões');
+  await page.click('.sheet >> text=Ativar verificação em dois passos');
+  await expect(page.locator('.sheet .qr svg')).toBeVisible();
+  const secret = (await page.locator('.sheet .key').textContent())!;
+  await page.fill('.sheet input[placeholder="Código de 6 dígitos"]', totpCode(secret));
+  await page.click('.sheet button[type=submit]');
+  await expect(page.locator('.toast')).toContainText('dois passos ativada');
+
+  // Another device: the password alone is not enough.
+  const context = await browser.newContext();
+  const phone = await context.newPage();
+  await phone.goto('/');
+  await phone.fill('#password', PASSWORD);
+  await phone.click('button[type=submit]');
+  await expect(phone.locator('#code')).toBeVisible();
+  await phone.fill('#code', '000000');
+  await phone.click('button[type=submit]');
+  await expect(phone.locator('.error')).toContainText('código está errado');
+  // The code used to turn it on was spent; take the next one.
+  await phone.fill('#code', totpCode(secret, 1));
+  await phone.click('button[type=submit]');
+  await expect(phone.locator('.search input')).toBeVisible();
+  await context.close();
+
+  // Turn it off again for the other tests.
+  await page.click('.sheet >> text=Desativar');
+  await page.fill('.sheet input[placeholder="Password"]', PASSWORD);
+  await page.click('.sheet button[type=submit]');
+  await expect(page.locator('.toast')).toContainText('dois passos desativada');
 });

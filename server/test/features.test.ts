@@ -256,7 +256,7 @@ test('changes the password in the app; changing ANOTADO_PASSWORD makes it win ag
   assert.equal((await server.app.request('/api/notes', { headers: { cookie: renewed } })).status, 200);
   assert.equal(await server.login('password-do-env'), null);
   assert.ok(await server.login('nova-password'));
-  assert.deepEqual(await (await server.app.request('/api/password', { headers: { cookie: renewed } })).json(), { custom: true });
+  assert.deepEqual(await (await server.app.request('/api/password', { headers: { cookie: renewed } })).json(), { custom: true, totp: false });
 
   // After a restart with the same ANOTADO_PASSWORD, the app password still wins.
   server = make('password-do-env');
@@ -267,4 +267,33 @@ test('changes the password in the app; changing ANOTADO_PASSWORD makes it win ag
   server = make('outra-do-env');
   assert.ok(await server.login('outra-do-env'));
   assert.equal(await server.login('nova-password'), null);
+});
+
+test('two-step verification: set up with a code, then required at sign in', async () => {
+  const { codeAt, stepAt } = await import('../src/totp.ts');
+  const { call, json, store } = setup();
+  const cookie = (await json('/api/login', 'POST', { password: 'pw' })).headers.get('set-cookie')!.split(';')[0];
+  const withCookie = (path: string, body: unknown) => json(path, 'POST', body, { cookie });
+
+  const { secret, uri } = await (await withCookie('/api/totp/setup', {})).json();
+  assert.match(uri, /^otpauth:\/\/totp\/Anotado%3A.+secret=/);
+  assert.equal((await withCookie('/api/totp/enable', { code: '000000' })).status, 400);
+  const now = Date.now();
+  assert.equal((await withCookie('/api/totp/enable', { code: codeAt(secret, stepAt(now)) })).status, 200);
+  assert.equal((await (await call('/api/password', { headers: { cookie } })).json()).totp, true);
+
+  // The password alone no longer signs in.
+  const noCode = await json('/api/login', 'POST', { password: 'pw' });
+  assert.equal(noCode.status, 401);
+  assert.equal((await noCode.json()).code_required, true);
+  // The code used to turn it on cannot be used again; the next one works once.
+  const next = codeAt(secret, stepAt(now) + 1);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw', code: codeAt(secret, stepAt(now)) })).status, 401);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw', code: next })).status, 200);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw', code: next })).status, 401);
+
+  assert.equal((await withCookie('/api/totp/disable', { password: 'errada' })).status, 400);
+  assert.equal((await withCookie('/api/totp/disable', { password: 'pw' })).status, 200);
+  assert.equal((await json('/api/login', 'POST', { password: 'pw' })).status, 200);
+  assert.equal(store.getMeta('totp'), undefined);
 });

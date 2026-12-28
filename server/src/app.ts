@@ -8,6 +8,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { LoginLimiter, SESSION_COOKIE, SESSION_MAX_AGE, Sessions, passwordMatches } from './auth.ts';
 import { Credentials } from './credentials.ts';
+import { otpauthUri } from './totp.ts';
 import { addItems, createNote } from './automation.ts';
 import { backupPath, listBackups, readBackup } from './backup.ts';
 import { ColorNoteError, colorFor, noteIdFor, parseColorNote, type ColorNoteRecord } from './colornote.ts';
@@ -181,6 +182,14 @@ export function createApp({
       limiter.fail(key);
       return c.json({ error: 'Password errada.' }, 401);
     }
+    // With two-step verification on, the password alone is not enough.
+    if (credentials.totpEnabled) {
+      if (!body?.code) return c.json({ error: 'Escreve o código da app autenticadora.', code_required: true }, 401);
+      if (!credentials.checkTotp(body.code)) {
+        limiter.fail(key);
+        return c.json({ error: 'O código está errado.', code_required: true }, 401);
+      }
+    }
     limiter.reset(key);
     issueSession(c);
     return c.json({ ok: true });
@@ -257,7 +266,34 @@ export function createApp({
    * Changes the login password. Every device is signed out, this one gets a new session.
    * Changing ANOTADO_PASSWORD on the server later makes that one win again.
    */
-  app.get('/api/password', (c) => c.json({ custom: credentials.custom }));
+  app.get('/api/password', (c) => c.json({ custom: credentials.custom, totp: credentials.totpEnabled }));
+
+  // --- Two-step verification ------------------------------------------------------
+
+  app.post('/api/totp/setup', (c) => {
+    const secret = credentials.beginTotp();
+    const host = new URL(originOf(c)).host;
+    return c.json({ secret, uri: otpauthUri(secret, host) });
+  });
+
+  app.post('/api/totp/enable', async (c) => {
+    const body = await c.req.json();
+    credentials.enableTotp(typeof body?.code === 'string' ? body.code : '');
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/totp/disable', async (c) => {
+    const key = clientKey(c);
+    if (limiter.blocked(key)) return c.json({ error: 'Demasiadas tentativas. Tenta novamente mais tarde.' }, 429);
+    const body = await c.req.json();
+    try {
+      credentials.disableTotp(typeof body?.password === 'string' ? body.password : '');
+    } catch (err) {
+      limiter.fail(key);
+      throw err;
+    }
+    return c.json({ ok: true });
+  });
 
   app.post('/api/password', async (c) => {
     const key = clientKey(c);

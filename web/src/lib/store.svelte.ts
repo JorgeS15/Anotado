@@ -186,17 +186,26 @@ class NoteStore {
     }
   }
 
-  async login(password: string): Promise<string | null> {
+  /** True after a login attempt the server answered with "two-step code needed". */
+  codeRequired = $state(false);
+
+  async login(password: string, code?: string): Promise<string | null> {
     try {
       const res = await fetch('/api/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, ...(code && { code }) }),
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
+        if (body.code_required) {
+          this.codeRequired = true;
+          // Asking for the code the first time is not an error.
+          if (!code) return null;
+        }
         return t(body.error ?? 'Não foi possível entrar.');
       }
+      this.codeRequired = false;
       this.online = true;
       this.setAuth(true);
       return null;
@@ -226,8 +235,33 @@ class NoteStore {
     await api(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
-  async passwordInfo(): Promise<{ custom: boolean }> {
-    return api<{ custom: boolean }>('/api/password');
+  async passwordInfo(): Promise<{ custom: boolean; totp: boolean }> {
+    return api<{ custom: boolean; totp: boolean }>('/api/password');
+  }
+
+  async totpSetup(): Promise<{ secret: string; uri: string }> {
+    return api<{ secret: string; uri: string }>('/api/totp/setup', { method: 'POST', body: '{}' });
+  }
+
+  /** Returns an error to show, or null. */
+  async totpEnable(code: string): Promise<string | null> {
+    try {
+      await api('/api/totp/enable', { method: 'POST', body: JSON.stringify({ code }) });
+      return null;
+    } catch (err) {
+      return err instanceof HttpError && err.status === 400 ? t(err.message) : t('Não foi possível (sem ligação ao servidor?).');
+    }
+  }
+
+  async totpDisable(password: string): Promise<string | null> {
+    try {
+      await api('/api/totp/disable', { method: 'POST', body: JSON.stringify({ password }) });
+      return null;
+    } catch (err) {
+      return err instanceof HttpError && (err.status === 400 || err.status === 429)
+        ? t(err.message)
+        : t('Não foi possível (sem ligação ao servidor?).');
+    }
   }
 
   /** Changes the password. Returns an error to show, or null. Other devices are signed out. */
