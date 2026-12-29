@@ -69,7 +69,7 @@ class DeviceSettings(private val host: SetupActivity, private val lock: AppLock)
             ).format(java.util.Date(last)))
         }
         rows.add(label)
-        dialog = AlertDialog.Builder(host).setTitle(R.string.device_settings)
+        dialog = AlertDialog.Builder(host, host.dialogTheme).setTitle(R.string.device_settings)
             .setItems(rows.toTypedArray()) { _, index ->
                 if (index == syncIndex) {
                     SyncWorker.toggle(host)

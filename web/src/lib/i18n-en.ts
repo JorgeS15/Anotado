@@ -1,5 +1,15 @@
 /** English texts, by their Portuguese original (see i18n.ts). */
 export const en: Record<string, string> = {
+  "Sincronização": "Sync",
+  "Sincronizar agora": "Sync now",
+  "Sem ligação": "Offline",
+  "Última atualização das notas": "Last notes refresh",
+  "Alterações pendentes": "Pending changes",
+  "Ligado ao servidor": "Connected to server",
+  "Sincronização concluída": "Sync complete",
+  "Vista compacta": "Compact view",
+  "Texto das notas": "Note text",
+  "As alterações ficam neste dispositivo até a ligação voltar.": "Changes stay on this device until you reconnect.",
   " — limite atingido": " — limit reached",
   "+{n} itens": "+{n} items",
   "Definições Android": "Android settings",

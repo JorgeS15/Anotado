@@ -1,6 +1,7 @@
 package io.github.jorges15.anotado
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -38,6 +39,7 @@ class SetupActivity : FragmentActivity() {
     private lateinit var button: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        if (dark) setTheme(R.style.Theme_AnotadoDark)
         super.onCreate(savedInstanceState)
         configureSystemBars()
         lock = AppLock(this) { deliverReminder() }
@@ -55,11 +57,7 @@ class SetupActivity : FragmentActivity() {
     private fun configureSystemBars() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         val content = findViewById<View>(android.R.id.content)
-        content.setBackgroundColor(getColor(R.color.background))
-        WindowCompat.getInsetsController(window, content).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
-        }
+        applyPalette(content)
         ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
             // Use the union, not the sum: the keyboard covers the navigation bar.
             val safe = insets.getInsets(
@@ -71,6 +69,30 @@ class SetupActivity : FragmentActivity() {
             WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(content)
+    }
+
+    private val appearance by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }
+    private val dark get() = when (appearance.getString("theme", "auto")) {
+        "dark" -> true
+        "light" -> false
+        else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    }
+    val surface get() = getColor(if (dark) R.color.dark_background else R.color.background)
+    val dialogTheme get() = if (dark) android.R.style.Theme_Material_Dialog_Alert
+        else android.R.style.Theme_Material_Light_Dialog_Alert
+
+    @Suppress("DEPRECATION")
+    private fun applyPalette(content: View) {
+        content.setBackgroundColor(surface)
+        window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(surface))
+        if (Build.VERSION.SDK_INT < 35) {
+            window.statusBarColor = surface
+            window.navigationBarColor = if (Build.VERSION.SDK_INT < 26) Color.BLACK else surface
+        }
+        WindowCompat.getInsetsController(window, content).apply {
+            isAppearanceLightStatusBars = !dark
+            isAppearanceLightNavigationBars = !dark
+        }
     }
 
     private fun startContent() {
@@ -129,6 +151,11 @@ class SetupActivity : FragmentActivity() {
     fun deviceMessage(page: NotesView, server: String, data: String) {
         if (page !== notes || isDestroyed || Server.get(this) != server) return
         when {
+            data == "theme:dark" || data == "theme:light" || data == "theme:auto" -> {
+                appearance.edit().putString("theme", data.substringAfter(':')).apply()
+                applyPalette(findViewById(android.R.id.content))
+                if (data == "theme:auto") page.evaluateJavascript("window.anotadoSystemTheme?.($dark)", null)
+            }
             data == "ready" -> {
                 pageReady = true
                 deliverReminder()
@@ -232,18 +259,18 @@ class SetupActivity : FragmentActivity() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(28), dp(72), dp(28), dp(28))
-            setBackgroundColor(getColor(R.color.background))
+            setBackgroundColor(surface)
         }
         layout.addView(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, LinearLayout.LayoutParams(dp(72), dp(72)))
         layout.addView(TextView(this).apply {
             text = getString(R.string.app_name)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f)
-            setTextColor(getColor(R.color.text))
+            setTextColor(getColor(if (dark) R.color.dark_text else R.color.text))
             setPadding(0, dp(12), 0, dp(4))
         })
         layout.addView(TextView(this).apply {
             text = getString(R.string.setup_explanation)
-            setTextColor(getColor(R.color.text_secondary))
+            setTextColor(getColor(if (dark) R.color.dark_secondary else R.color.text_secondary))
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(20))
         })
@@ -257,7 +284,7 @@ class SetupActivity : FragmentActivity() {
         }
         layout.addView(input, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         error = TextView(this).apply {
-            setTextColor(Color.rgb(0xc0, 0x39, 0x2b))
+            setTextColor(if (dark) Color.rgb(255, 150, 140) else Color.rgb(0xc0, 0x39, 0x2b))
             setPadding(0, dp(8), 0, dp(8))
         }
         layout.addView(error)
@@ -266,23 +293,23 @@ class SetupActivity : FragmentActivity() {
             setOnClickListener { submit() }
         }
         layout.addView(button, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        setContentView(layout)
+        setContentView(android.widget.ScrollView(this).apply { addView(layout) })
     }
 
     private fun showCrash(report: String) {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(24), dp(56), dp(24), dp(24))
-            setBackgroundColor(getColor(R.color.background))
+            setBackgroundColor(surface)
         }
         layout.addView(TextView(this).apply {
             text = getString(R.string.crash_title)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
-            setTextColor(getColor(R.color.text))
+            setTextColor(getColor(if (dark) R.color.dark_text else R.color.text))
         })
         layout.addView(TextView(this).apply {
             text = getString(R.string.crash_explanation)
-            setTextColor(getColor(R.color.text_secondary))
+            setTextColor(getColor(if (dark) R.color.dark_secondary else R.color.text_secondary))
             setPadding(0, dp(8), 0, dp(12))
         })
         val details = TextView(this).apply {
@@ -290,7 +317,7 @@ class SetupActivity : FragmentActivity() {
             setTextIsSelectable(true)
             typeface = android.graphics.Typeface.MONOSPACE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(getColor(R.color.text))
+            setTextColor(getColor(if (dark) R.color.dark_text else R.color.text))
         }
         layout.addView(
             android.widget.ScrollView(this).apply { addView(details) },

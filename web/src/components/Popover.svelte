@@ -102,6 +102,7 @@
     align-items: center;
     gap: 12px;
     width: 100%;
+    min-height: 46px;
     padding: 10px 12px;
     border-radius: 9px;
     text-align: left;

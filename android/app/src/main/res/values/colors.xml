@@ -4,4 +4,8 @@
     <color name="accent">#C9961A</color>
     <color name="text">#24221D</color>
     <color name="text_secondary">#6B665A</color>
+    <color name="dark_background">#161614</color>
+    <color name="dark_text">#ECEBE6</color>
+    <color name="dark_secondary">#BDB9AE</color>
+    <color name="launcher_background">#F2C94C</color>
 </resources>

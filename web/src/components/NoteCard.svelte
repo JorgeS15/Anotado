@@ -8,6 +8,8 @@
   let {
     note,
     compact = false,
+    dense = false,
+    onswipe,
     query = '',
     selecting = false,
     selected = false,
@@ -21,6 +23,8 @@
   }: {
     note: Note;
     compact?: boolean;
+    dense?: boolean;
+    onswipe?: (right: boolean) => void;
     query?: string;
     selecting?: boolean;
     selected?: boolean;
@@ -34,7 +38,7 @@
     onmove?: (by: -1 | 1) => void;
   } = $props();
 
-  const maxItems = $derived(compact ? 3 : 8);
+  const maxItems = $derived(dense ? 1 : compact ? 3 : 8);
   const q = $derived(normalize(query.trim()));
   const ordered = $derived.by(() => {
     const items = [...note.items.filter((i) => !i.done), ...note.items.filter((i) => i.done)];
@@ -58,8 +62,15 @@
   let startX = 0;
   let startY = 0;
 
+  let pointer: number | null = null;
+  let offset = $state(0);
+  let ignoreClick = false;
+  const threshold = 72;
+
   function onpointerdown(e: PointerEvent) {
-    if (e.button !== 0) return;
+    if (!e.isPrimary || e.button !== 0) return cancelPress();
+    ignoreClick = false;
+    pointer = onswipe && e.pointerType === 'touch' ? e.pointerId : null;
     longPressed = false;
     startX = e.clientX;
     startY = e.clientY;
@@ -72,14 +83,33 @@
   }
 
   function onpointermove(e: PointerEvent) {
-    if (Math.abs(e.clientX - startX) > 8 || Math.abs(e.clientY - startY) > 8) clearTimeout(pressTimer);
+    const dx = e.clientX - startX;
+    const dy = Math.abs(e.clientY - startY);
+    if (Math.abs(dx) < 9 && dy < 9 && !offset) return;
+    clearTimeout(pressTimer);
+    if (longPressed || pointer !== e.pointerId) return;
+    if (dy > 12 && dy * 1.6 > Math.abs(dx)) return cancelPress();
+    ignoreClick = true;
+    offset = dx;
+  }
+
+  function release(e: PointerEvent) {
+    const dx = e.clientX - startX;
+    if (pointer === e.pointerId && offset * dx > 0 && Math.abs(dx) >= threshold &&
+        Math.abs(dx) > 1.6 * Math.abs(e.clientY - startY) && !longPressed) {
+      onswipe?.(dx > 0);
+    }
+    cancelPress();
   }
 
   function cancelPress() {
+    pointer = null;
+    offset = 0;
     clearTimeout(pressTimer);
   }
 
   function onclick(e: MouseEvent) {
+    if (ignoreClick && e.detail) return;
     if (longPressed) {
       longPressed = false;
       return;
@@ -109,6 +139,8 @@
 <button
   class="card"
   class:compact
+  class:dense
+  class:swipeable={!!onswipe}
   class:selected
   class:dragging
   class:reorderable={reorderable && !selecting}
@@ -118,11 +150,17 @@
   {onclick}
   {onpointerdown}
   {onpointermove}
-  onpointerup={cancelPress}
+  onpointerup={release}
   onpointercancel={cancelPress}
   onpointerleave={cancelPress}
   {onkeydown}
   {oncontextmenu}>
+  {#if offset}
+    <span class="hint" class:left={offset < 0} style:opacity={Math.min(1, Math.abs(offset) / threshold)}>
+      <Icon name={offset > 0 ? 'archive' : 'trash'} />
+      {offset > 0 ? t('Arquivar') : t('Mover para o lixo')}
+    </span>
+  {/if}
   {#if reorderable && !selecting}
     <span
       class="grip"
@@ -199,6 +237,23 @@
     overflow: hidden;
     transition: transform 0.12s ease;
   }
+
+  .swipeable { touch-action: pan-y pinch-zoom; }
+  .hint {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    background: var(--surface);
+    font-weight: 600;
+    pointer-events: none;
+  }
+  .hint.left { color: var(--danger); }
+  .card.dense { min-height: 54px; gap: 2px; padding-block: 6px; }
+  .card.dense .text, .card.dense h3 { -webkit-line-clamp: 1; line-clamp: 1; }
 
   .reminder {
     display: inline-flex;
@@ -279,7 +334,7 @@
   h3 {
     flex: 1;
     margin: 0;
-    font-size: 1rem;
+    font-size: calc(1rem * var(--note-scale, 1));
     font-weight: 650;
     overflow-wrap: anywhere;
     display: -webkit-box;
@@ -298,7 +353,7 @@
     margin: 0;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-size: 0.92rem;
+    font-size: calc(0.92rem * var(--note-scale, 1));
     display: -webkit-box;
     -webkit-line-clamp: 8;
     line-clamp: 8;
@@ -323,7 +378,7 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
-    font-size: 0.92rem;
+    font-size: calc(0.92rem * var(--note-scale, 1));
   }
 
   li {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { t, tn } from '../lib/i18n';
   import { onMount, tick } from 'svelte';
+  import { fly } from 'svelte/transition';
   import { autogrow } from '../lib/autogrow';
   import { now } from '../lib/clock';
   import { store } from '../lib/store.svelte';
@@ -276,9 +277,9 @@
 </script>
 
 {#if note}
-  <div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
+  <div class="backdrop" in:fly|global={{ y: 10, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 155 }} role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
     <div
-      class="editor scroll"
+      class="editor"
       style:--note="var(--note-{note.color})"
       role="dialog"
       aria-modal="true"
@@ -351,7 +352,7 @@
         {/if}
       </header>
 
-      <div class="body">
+      <div class="body scroll">
         {#if trashed}
           <p class="banner">{t('Esta nota está no lixo. Restaura-a para a editar.')}</p>
         {/if}
@@ -432,7 +433,7 @@
     display: flex;
     justify-content: center;
     align-items: center;
-    animation: fade 0.12s ease;
+
   }
 
   .editor {
@@ -444,7 +445,7 @@
     background: var(--note);
     border-radius: 18px;
     box-shadow: var(--shadow-lg);
-    overflow-y: auto;
+    overflow: hidden;
     overscroll-behavior: contain;
   }
 
@@ -461,8 +462,8 @@
   }
 
   header {
-    position: sticky;
-    top: 0;
+    position: relative;
+    flex: none;
     z-index: 2;
     display: flex;
     align-items: center;
@@ -481,6 +482,11 @@
 
   .body {
     flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scroll-padding-block: 18px;
+    font-size: calc(1rem * var(--note-scale, 1));
     display: flex;
     flex-direction: column;
     padding: 0 20px 16px;
@@ -517,14 +523,14 @@
     border: none;
     background: transparent;
     outline: none;
-    font-size: 1.35rem;
+    font-size: 1.35em;
     font-weight: 650;
     padding: 4px 0 10px;
   }
 
   .content {
-    flex: 1;
-    min-height: 40vh;
+    flex: 1 0 auto;
+    min-height: 5em;
     border: none;
     background: transparent;
     outline: none;
@@ -563,9 +569,8 @@
     opacity: 0.55;
   }
 
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
+  @media (max-height: 430px) {
+    footer { padding-block: 3px; }
+    header { padding-block: 0; }
   }
 </style>

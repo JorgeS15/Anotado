@@ -18,6 +18,8 @@ export const ICONS = {
   box: '<rect x="4" y="4" width="16" height="16" rx="3.5"/>',
   boxChecked: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M8.5 12.2 11 14.7l4.6-5.4"/>',
   grip: '<circle cx="9" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.3" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.3" fill="currentColor" stroke="none"/>',
+  cloud: '<path d="M6 19a5 5 0 0 1-1-9.9 7 7 0 0 1 13.6 1.1A4.4 4.4 0 0 1 18 19Z"/>',
+  dense: '<path d="M4 5h16M4 10h16M4 15h16M4 20h16"/>',
   cloudOff: '<path d="M2 2l20 20M5.8 5.8A7 7 0 0 0 7 19h10.5M21.7 16.2A4.5 4.5 0 0 0 17.5 11h-1A7 7 0 0 0 9.4 5.3"/>',
   sync: '<path d="M21 12a9 9 0 0 1-15.4 6.4L3 16M3 12a9 9 0 0 1 15.4-6.4L21 8M21 3v5h-5M3 21v-5h5"/>',
   link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',

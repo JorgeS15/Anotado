@@ -28,8 +28,8 @@
 <style>
   .colors {
     display: grid;
-    grid-template-columns: repeat(5, 36px);
-    gap: 10px;
+    grid-template-columns: repeat(5, 44px);
+    gap: 4px;
   }
 
   .colors.named {
@@ -43,6 +43,8 @@
     align-items: center;
     gap: 3px;
     min-width: 0;
+    min-height: 44px;
+    justify-content: center;
   }
 
   .dot {

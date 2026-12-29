@@ -11,10 +11,9 @@ import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
-import androidx.fragment.app.FragmentActivity
 
 /** Device-local access gate. Never stores a password or any biometric data. */
-class AppLock(private val host: FragmentActivity, private val unlocked: () -> Unit) {
+class AppLock(private val host: SetupActivity, private val unlocked: () -> Unit) {
     companion object {
         private fun prefs(c: Context) = c.getSharedPreferences("access", Context.MODE_PRIVATE)
         fun enabled(c: Context) = prefs(c).getBoolean("locked", false)
@@ -67,9 +66,9 @@ class AppLock(private val host: FragmentActivity, private val unlocked: () -> Un
         host.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         root.getChildAt(0)?.visibility = View.INVISIBLE
         val frame = FrameLayout(host).apply {
-            setBackgroundColor(host.getColor(R.color.background))
+            setBackgroundColor(host.surface)
             isClickable = true
-            addView(Button(host).apply {
+            addView(Button(android.view.ContextThemeWrapper(host, host.dialogTheme)).apply {
                 setText(R.string.unlock)
                 setOnClickListener { unlock() }
             }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
