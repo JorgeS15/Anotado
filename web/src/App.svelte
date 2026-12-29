@@ -12,6 +12,7 @@
   import NoteCard from './components/NoteCard.svelte';
   import Popover from './components/Popover.svelte';
   import SelectBar from './components/SelectBar.svelte';
+  import SyncStatus from './components/SyncStatus.svelte';
   import ServerStatus from './components/ServerStatus.svelte';
   import Security from './components/Security.svelte';
   import Shortcuts from './components/Shortcuts.svelte';
@@ -51,10 +52,16 @@
   let view = $state<View>('notes');
   let query = $state('');
   let colorFilter = $state<Color | null>(null);
-  let layout = $state<Layout>(readPref('layout', ['grid', 'list'], 'grid'));
+  let layout = $state<Layout>(readPref('layout', ['grid', 'list', 'dense'], 'grid'));
   let sort = $state<SortMode>(readPref('sort', ['updated', 'created', 'color', 'title', 'manual'], 'updated'));
   let theme = $state<Theme>(readPref('theme', ['auto', 'light', 'dark'], 'auto'));
   let fontSize = $state<FontSize>(readPref('font-size', ['small', 'normal', 'large'], 'normal'));
+
+  let noteSize = $state(readPref('note-size', ['90', '100', '115', '130'] as const, '100'));
+  $effect(() => {
+    document.documentElement.style.setProperty('--note-scale', String(Number(noteSize) / 100));
+    writePref('note-size', noteSize);
+  });
 
   let editing = $state<{ id: string; draft?: Note } | null>(null);
   let editor = $state<ReturnType<typeof Editor>>();
@@ -65,7 +72,7 @@
   let fabOpen = $state(false);
   let searchEl = $state<HTMLInputElement>();
   let importEl = $state<HTMLInputElement>();
-  let sheet = $state<'colornote' | 'colornames' | 'server' | 'shortcuts' | 'templates' | 'security' | null>(null);
+  let sheet = $state<'sync' | 'colornote' | 'colornames' | 'server' | 'shortcuts' | 'templates' | 'security' | null>(null);
 
   let selectMode = $state(false);
   const selected = new SvelteSet<string>();
@@ -115,6 +122,10 @@
 
   onMount(() => {
     if (embedded) {
+      // WebView's prefers-color-scheme reflects its launch theme, which can be overridden.
+      window.anotadoSystemTheme = (dark) => {
+        if (theme === 'auto') document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      };
       window.anotadoBack = androidBack;
       window.anotadoOpen = (id) => {
         sheet = null;
@@ -292,6 +303,7 @@
     if (theme === 'auto') delete document.documentElement.dataset.theme;
     else document.documentElement.dataset.theme = theme;
     writePref('theme', theme);
+    device('theme:' + theme);
   });
   $effect(() => {
     if (fontSize === 'normal') delete document.documentElement.dataset.font;
@@ -365,6 +377,13 @@
   function finishEditing() {
     editor?.finish();
     editing = null;
+    // Animate the returning list, so an outgoing editor never retains focus or a stale draft.
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      document.querySelector('main')?.animate(
+        [{ opacity: 0.6, transform: 'translateY(-5px)' }, { opacity: 1, transform: 'none' }],
+        { duration: 150, easing: 'ease-out' },
+      );
+    }
   }
 
   /** Replaces the open note with another one (e.g. a duplicate). */
@@ -461,6 +480,17 @@
     toastTimer = setTimeout(() => (toast = null), action ? 10_000 : 5000);
   }
 
+  function swipe(note: Note, right: boolean) {
+    const id = note.id;
+    if (right) {
+      store.update(id, { archived: true });
+      notify(t('Nota arquivada'), () => store.update(id, { archived: false }));
+    } else {
+      store.update(id, { deleted_at: now() });
+      notify(t('Nota movida para o lixo'), () => store.update(id, { deleted_at: null }));
+    }
+  }
+
   function emptyTrash() {
     const ids = all.filter((n) => n.deleted_at != null).map((n) => n.id);
     if (!ids.length || !confirm(tn(ids.length, 'Apagar {n} nota para sempre?', 'Apagar {n} notas para sempre?'))) return;
@@ -524,24 +554,19 @@
       <input type="search" placeholder={t('Pesquisar')} bind:value={query} bind:this={searchEl} />
     </label>
 
-    {#if !store.online}
-      <span class="status" title={t('Sem ligação. As alterações são enviadas quando a ligação voltar.')}>
-        <Icon name="cloudOff" size={20} />
-        {#if store.pending}<small>{store.pending}</small>{/if}
-      </span>
-    {:else if rejectedCount}
-      <span class="status warn" title={tn(rejectedCount, '{n} nota não sincronizada: abre-a para ver porquê.', '{n} notas não sincronizadas: abre-as para ver porquê.')}>
-        <Icon name="warning" size={20} /><small>{rejectedCount}</small>
-      </span>
-    {:else if store.pending}
-      <span class="status syncing" title={t('A sincronizar…')}><Icon name="sync" size={18} /></span>
-    {/if}
+    <button class="icon-btn status" class:warn={rejectedCount > 0}
+      class:syncing={store.online && !rejectedCount && store.pending > 0}
+      aria-label={t('Sincronização')} title={t('Sincronização')} onclick={() => (sheet = 'sync')}>
+      <Icon name={!store.online ? 'cloudOff' : rejectedCount ? 'warning' : store.pending ? 'sync' : 'cloud'} size={21} />
+      {#if rejectedCount || store.pending}<small>{rejectedCount || store.pending}</small>{/if}
+    </button>
 
     <AppMenu
       {view}
       {counts}
       bind:theme
       bind:fontSize
+      bind:noteSize
       ongo={goTo}
       onselect={startSelect}
       onexport={exportBackup}
@@ -552,6 +577,36 @@
       onshortcuts={() => (sheet = 'shortcuts')}
       onlogout={logout}
       onsecurity={() => (sheet = 'security')} />
+    {#if view !== 'trash' && !selectMode}
+      <div class="fab">
+        <Popover bind:open={fabOpen}>
+          {#snippet trigger(toggle)}
+            <button class="fab-btn" class:open={fabOpen} onclick={toggle} aria-label={t('Nova nota')}>
+              <Icon name="plus" size={28} />
+            </button>
+          {/snippet}
+          {#snippet children(close)}
+            <button class="item" onclick={() => (close(), newNote('text'))}><Icon name="text" /> {t('Texto')}</button>
+            <button class="item" onclick={() => (close(), newNote('checklist'))}>
+              <Icon name="checklist" /> {t('Checklist')}
+            </button>
+            {#if store.settings.templates.length}
+              <hr />
+              <div class="label">{t('Modelos')}</div>
+              {#each store.settings.templates as tpl (tpl.id)}
+                <button class="item" onclick={() => (close(), newNote(tpl.type, tpl.title, tpl.content, tpl))}>
+                  <Icon name={tpl.type === 'checklist' ? 'checklist' : 'text'} />
+                  <span class="template-name">{tpl.name}</span>
+                </button>
+              {/each}
+              <button class="item manage" onclick={() => (close(), (sheet = 'templates'))}>
+                <Icon name="template" /> {t('Gerir modelos')}
+              </button>
+            {/if}
+          {/snippet}
+        </Popover>
+      </div>
+    {/if}
     <input type="file" accept="application/json,.json" hidden bind:this={importEl} onchange={importBackup} />
   </header>
   {/if}
@@ -597,9 +652,9 @@
     {/if}
     <button
       class="icon-btn"
-      onclick={() => (layout = layout === 'grid' ? 'list' : 'grid')}
-      title={layout === 'grid' ? t('Ver em lista') : t('Ver em grelha')}>
-      <Icon name={layout === 'grid' ? 'list' : 'grid'} size={20} />
+      onclick={() => (layout = layout === 'grid' ? 'list' : layout === 'list' ? 'dense' : 'grid')}
+      title={layout === 'grid' ? t('Ver em lista') : layout === 'list' ? t('Vista compacta') : t('Ver em grelha')}>
+      <Icon name={layout === 'grid' ? 'list' : layout === 'list' ? 'dense' : 'grid'} size={20} />
     </button>
   </div>
 
@@ -607,7 +662,9 @@
     <NoteCard
       {note}
       {query}
-      compact={layout === 'list'}
+      compact={layout !== 'grid'}
+      dense={layout === 'dense'}
+      onswipe={view === 'notes' && !selectMode && !reorderable ? (right) => swipe(note, right) : undefined}
       selecting={selectMode}
       selected={selected.has(note.id)}
       warning={store.rejected[note.id]}
@@ -670,37 +727,6 @@
     {/if}
   </main>
 
-  {#if view !== 'trash' && !selectMode}
-    <div class="fab">
-      <Popover bind:open={fabOpen} up>
-        {#snippet trigger(toggle)}
-          <button class="fab-btn" class:open={fabOpen} onclick={toggle} aria-label={t('Nova nota')}>
-            <Icon name="plus" size={28} />
-          </button>
-        {/snippet}
-        {#snippet children(close)}
-          <button class="item" onclick={() => (close(), newNote('text'))}><Icon name="text" /> {t('Texto')}</button>
-          <button class="item" onclick={() => (close(), newNote('checklist'))}>
-            <Icon name="checklist" /> {t('Checklist')}
-          </button>
-          {#if store.settings.templates.length}
-            <hr />
-            <div class="label">{t('Modelos')}</div>
-            {#each store.settings.templates as tpl (tpl.id)}
-              <button class="item" onclick={() => (close(), newNote(tpl.type, tpl.title, tpl.content, tpl))}>
-                <Icon name={tpl.type === 'checklist' ? 'checklist' : 'text'} />
-                <span class="template-name">{tpl.name}</span>
-              </button>
-            {/each}
-            <button class="item manage" onclick={() => (close(), (sheet = 'templates'))}>
-              <Icon name="template" /> {t('Gerir modelos')}
-            </button>
-          {/if}
-        {/snippet}
-      </Popover>
-    </div>
-  {/if}
-
   {#if editing}
     {#key editing.id}
       <Editor
@@ -713,7 +739,9 @@
     {/key}
   {/if}
 
-  {#if sheet === 'colornote'}
+  {#if sheet === 'sync'}
+    <SyncStatus onclose={() => (sheet = null)} />
+  {:else if sheet === 'colornote'}
     <ColorNoteImport onclose={() => (sheet = null)} {notify} />
   {:else if sheet === 'colornames'}
     <ColorNames onclose={() => (sheet = null)} {notify} />
@@ -796,6 +824,7 @@
   }
 
   .status {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 2px;
@@ -807,6 +836,7 @@
   }
 
   .status small {
+    position: absolute; right: 0; bottom: 1px; background: var(--bg); border-radius: 8px; padding: 0 3px;
     font-size: 0.75rem;
     font-weight: 600;
   }
@@ -860,7 +890,7 @@
     flex: 1;
     min-width: 0;
     display: flex;
-    gap: 8px;
+    gap: 0;
     overflow-x: auto;
     padding: 6px 2px;
     scrollbar-width: none;
@@ -882,6 +912,13 @@
 
   .dot {
     flex: none;
+    width: 44px;
+    height: 48px;
+    display: grid;
+    place-items: center;
+  }
+  .dot::before {
+    content: '';
     width: 26px;
     height: 26px;
     border-radius: 50%;
@@ -890,7 +927,7 @@
     transition: transform 0.12s ease;
   }
 
-  .dot.selected {
+  .dot.selected::before {
     transform: scale(1.12);
     box-shadow:
       0 0 0 2px var(--bg),
@@ -900,7 +937,7 @@
   main {
     max-width: 1400px;
     margin: 0 auto;
-    padding: 4px 16px 120px;
+    padding: 4px 16px 36px;
   }
 
   h2 {
@@ -929,6 +966,8 @@
     }
   }
 
+  .notes.dense { gap: 5px; }
+  .notes.dense,
   .notes.list {
     max-width: 760px;
     margin-inline: auto;
@@ -955,22 +994,22 @@
     color: var(--text-2);
   }
 
-  .fab {
-    position: fixed;
-    right: max(20px, env(safe-area-inset-right));
-    bottom: max(20px, env(safe-area-inset-bottom));
-    z-index: 20;
+  @media (max-width: 520px) {
+    .top { gap: 2px; padding-inline: 8px; flex-wrap: wrap; }
+    .top h1:not(.brand) { flex: 1; font-size: 1rem; }
+    .top h1:not(.brand) + .search { order: 5; flex-basis: 100%; }
+    .logo { display: none; }
   }
 
   .fab-btn {
-    width: 60px;
-    height: 60px;
-    border-radius: 20px;
+    width: 46px;
+    height: 46px;
+    border-radius: 15px;
     display: grid;
     place-items: center;
     background: var(--accent);
     color: var(--accent-text);
-    box-shadow: var(--shadow-lg);
+    box-shadow: var(--shadow);
     transition: transform 0.15s ease;
   }
 

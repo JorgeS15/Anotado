@@ -6,6 +6,7 @@ declare global {
   interface Window {
     AnotadoDevice?: { postMessage: (value: string) => void };
     anotadoPull?: (token: string) => void;
+    anotadoSystemTheme?: (dark: boolean) => void;
     anotadoBack?: () => boolean;
     anotadoOpen?: (id: string) => void;
   }

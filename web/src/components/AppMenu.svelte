@@ -28,6 +28,7 @@
     view,
     counts,
     theme = $bindable(),
+    noteSize = $bindable(),
     fontSize = $bindable(),
     ongo,
     onselect,
@@ -44,6 +45,7 @@
     counts: { reminders: number; archive: number; trash: number };
     theme: Theme;
     fontSize: FontSize;
+    noteSize: '90' | '100' | '115' | '130';
     ongo: (view: View) => void;
     onselect: () => void;
     onexport: () => void;
@@ -92,6 +94,12 @@
         <button role="radio" aria-checked={fontSize === f.value} onclick={() => (fontSize = f.value)}>{f.label}</button>
       {/each}
     </div>
+    <div class="label">{t('Texto das notas')}</div>
+    <div class="segmented" role="radiogroup" aria-label={t('Texto das notas')}>
+      {#each (['90', '100', '115', '130'] as const) as size (size)}
+        <button role="radio" aria-checked={noteSize === size} onclick={() => (noteSize = size)}>{size}%</button>
+      {/each}
+    </div>
     <div class="label">{t('Língua')}</div>
     <div class="segmented" role="radiogroup" aria-label={t('Língua')}>
       {#each LANGS as l (l.value)}
@@ -130,6 +138,14 @@
 </Popover>
 
 <style>
+  @media (max-width: 520px) {
+    .menu-btn + :global(.panel) {
+      position: fixed;
+      inset: max(66px, calc(env(safe-area-inset-top) + 56px)) 8px auto auto;
+      max-width: calc(100vw - 16px);
+    }
+  }
+
   .menu-btn {
     position: relative;
   }
@@ -162,6 +178,7 @@
 
   .segmented button {
     flex: 1;
+    min-height: 44px;
     padding: 6px 4px;
     border-radius: 8px;
     font-size: 0.85rem;

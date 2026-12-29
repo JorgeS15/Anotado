@@ -8,4 +8,10 @@
         <item name="android:windowBackground">@color/background</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+    <style name="Theme.AnotadoDark" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/launcher_background</item>
+        <item name="android:statusBarColor">@color/dark_background</item>
+        <item name="android:navigationBarColor">@color/dark_background</item>
+        <item name="android:windowBackground">@color/dark_background</item>
+    </style>
 </resources>

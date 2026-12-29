@@ -107,6 +107,20 @@ class NoteStore {
   notes = $state<Record<string, Note>>({});
   auth = $state<'unknown' | 'yes' | 'no'>('unknown');
   online = $state(true);
+  lastRefresh = $state(0);
+  refreshing = $state(false);
+
+  async refreshNow() {
+    if (this.refreshing || this.auth !== 'yes') return;
+    this.refreshing = true;
+    try {
+      // Retry the network even if the last automatic attempt marked us offline.
+      if (!this.online && !(await this.pull())) return;
+      await this.sync();
+    } finally {
+      this.refreshing = false;
+    }
+  }
   pending = $state(0);
   loaded = $state(false);
   /** Notes the server refused (e.g. too large), by id. Kept locally and retried until fixed. */
@@ -146,6 +160,7 @@ class NoteStore {
   }
 
   async init() {
+    try { this.lastRefresh = Number(localStorage.getItem('anotado:last-refresh')) || 0; } catch { /* private mode */ }
     try {
       await this.loadLocal();
     } catch (err) {
@@ -290,6 +305,8 @@ class NoteStore {
   }
 
   async logout() {
+    this.lastRefresh = 0;
+    try { localStorage.removeItem('anotado:last-refresh'); } catch { /* private mode */ }
     await fetch('/api/logout', { method: 'POST' }).catch(() => {});
     this.events?.close();
     this.events = undefined;
@@ -546,6 +563,10 @@ class NoteStore {
     ]).catch((err) => {
       if (background) throw err;
     });
+    if (this.auth === 'yes') {
+      this.lastRefresh = Date.now();
+      try { localStorage.setItem('anotado:last-refresh', String(this.lastRefresh)); } catch { /* private mode */ }
+    }
     return true;
   }
 

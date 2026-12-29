@@ -3,6 +3,8 @@ package io.github.jorges15.anotado
 import android.content.Context
 import android.content.Intent
 import android.view.ViewGroup
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -10,6 +12,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,7 +54,20 @@ class LaunchOnDeviceTest {
                     val page = content.getChildAt(0) as NotesView
                     page.evaluateJavascript("!!document.querySelector('#password')") { results.offer(it) }
                 }
-                if (results.poll(1, TimeUnit.SECONDS) == "true") return
+                if (results.poll(1, TimeUnit.SECONDS) == "true") {
+                    scenario.onActivity { activity ->
+                        val decor = activity.window.decorView
+                        val page = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+                        val bars = checkNotNull(ViewCompat.getRootWindowInsets(decor)).getInsets(
+                            WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+                        )
+                        val pos = IntArray(2)
+                        page.getLocationInWindow(pos)
+                        assertTrue(pos[1] >= bars.top && pos[1] + page.height <= decor.height - bars.bottom)
+                        assertTrue(pos[0] >= bars.left && pos[0] + page.width <= decor.width - bars.right)
+                    }
+                    return
+                }
                 Thread.sleep(500)
             }
             throw AssertionError("The bundled login form did not render offline")

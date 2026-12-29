@@ -67,7 +67,7 @@ export interface ColorNotePreview {
 
 export type View = 'notes' | 'reminders' | 'archive' | 'trash';
 export type SortMode = 'updated' | 'created' | 'color' | 'title' | 'manual';
-export type Layout = 'grid' | 'list';
+export type Layout = 'grid' | 'list' | 'dense';
 export type Theme = 'auto' | 'light' | 'dark';
 
 export interface Template {
