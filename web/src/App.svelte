@@ -4,6 +4,8 @@
   import { locale, t, tn } from './lib/i18n';
   import { onMount } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
+  import Organize from './components/Organize.svelte';
+  import { emptyDetails } from './lib/details';
   import AppMenu from './components/AppMenu.svelte';
   import ColorNames from './components/ColorNames.svelte';
   import ColorNoteImport from './components/ColorNoteImport.svelte';
@@ -51,6 +53,9 @@
   };
 
   let view = $state<View>('notes');
+  let library = $state(false);
+  let filters = $state(emptyDetails());
+  const filtered = $derived(!!filters.folder || !!filters.tags.length);
   let query = $state('');
   let colorFilter = $state<Color | null>(null);
   let layout = $state<Layout>(readPref('layout', ['grid', 'list', 'dense'], 'grid'));
@@ -199,6 +204,8 @@
   const visible = $derived.by(() => {
     const q = normalize(query.trim());
     const list = all.filter((n) => {
+      if (filters.folder && filters.folder !== n.details?.folder) return false;
+      if (filters.tags.some(tag => !n.details?.tags.includes(tag))) return false;
       if (view === 'trash' ? n.deleted_at == null : n.deleted_at != null) return false;
       if (view === 'notes' && n.archived) return false;
       if (view === 'archive' && !n.archived) return false;
@@ -355,6 +362,7 @@
     const time = now();
     const items = template?.items.length ? template.items : [''];
     const draft: Note = {
+      ...(filtered && { details: $state.snapshot(filters) }),
       id: uid(),
       type,
       title,
@@ -628,7 +636,17 @@
     </div>
   {/if}
 
+  {#if library}
+    <Organize filtering initial={filters} close={() => library = false}
+      apply={value => { filters = { ...value, files: [] }; library = false; }} />
+  {/if}
+  {#if filtered}
+    <button class="active-filter" onclick={() => filters = emptyDetails()}>
+      {filters.folder} {filters.tags.map(s => '#' + s).join(' ')} <Icon name="close" size={16} />
+    </button>
+  {/if}
   <div class="toolbar">
+    <button class="icon-btn" title={t('Pastas e etiquetas')} onclick={() => library = true}><Icon name="folder" /></button>
     <div class="filters" role="group" aria-label={t('Filtrar por cor')}>
       {#each COLORS as color (color)}
         <button
@@ -695,7 +713,7 @@
 
     {#if !visible.length}
       <p class="empty">
-        {#if query || colorFilter}
+        {#if query || colorFilter || filtered}
           {t('Sem resultados.')}
         {:else if view === 'archive'}
           {t('Nada arquivado.')}
@@ -886,6 +904,7 @@
   }
 
 
+  .active-filter { display:flex; align-items:center; gap:8px; padding:8px 14px; margin:4px auto; border-radius:20px; background:var(--surface); overflow-wrap:anywhere }
   .toolbar {
     display: flex;
     align-items: center;

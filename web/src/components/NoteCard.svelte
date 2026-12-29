@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { paper } from '../lib/details';
   import { t } from '../lib/i18n';
   import { highlight } from '../lib/highlight';
   import type { Note } from '../lib/types';
@@ -145,7 +146,7 @@
   class:dragging
   class:reorderable={reorderable && !selecting}
   data-note={note.id}
-  style:--note="var(--note-{note.color})"
+  style:--note={paper(note.color, note.details?.tint)}
   aria-pressed={selecting ? selected : undefined}
   {onclick}
   {onpointerdown}
@@ -202,7 +203,14 @@
     <p class="text">{@render marked(preview)}</p>
   {/if}
 
-  {#if !note.title && !note.content && !note.items.length}
+  {#if note.details && (note.details.folder || note.details.tags.length || note.details.files.length)}
+    <small class="metadata">
+      {#if note.details.folder}<Icon name="folder" size={15} /> {note.details.folder}{/if}
+      {#each note.details.tags as tag}<span>#{tag}</span>{/each}
+      {#if note.details.files.length}<Icon name="clip" size={15} /> {note.details.files.length}{/if}
+    </small>
+  {/if}
+  {#if !note.title && !note.content && !note.items.length && !note.details?.files.length}
     <p class="text empty">{t('Nota vazia')}</p>
   {/if}
 
@@ -219,6 +227,8 @@
 </button>
 
 <style>
+  .metadata { display:flex; align-items:center; gap:5px; flex-wrap:wrap; opacity:.8; overflow-wrap:anywhere; margin-top:6px }
+  .metadata span { max-width:100% }
   .card {
     position: relative;
     -webkit-touch-callout: none;

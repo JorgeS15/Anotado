@@ -398,13 +398,14 @@ export function createApp({
     return c.json({ ok: true });
   });
 
-  app.get('/api/notes', (c) => c.json({ notes: store.all(), now: Date.now() }));
+  app.get('/api/notes', (c) => c.json({ notes: store.all(), noteDetails: true, now: Date.now() }));
 
   app.put('/api/notes/:id', async (c) => {
     const body = await c.req.json();
     const note = validateNote(body);
     if (note.id !== c.req.param('id')) throw new ValidationError('id mismatch');
     // Devices on an older version don't send reminders: keep the one the note has.
+    if (!('details' in body)) note.details = store.get(note.id)?.details;
     if (!('reminder_at' in body)) note.reminder_at = store.get(note.id)?.reminder_at ?? null;
     // `synced` is the server version this edit started from, used to detect concurrent edits.
     const base = typeof body.synced === 'number' ? body.synced : undefined;
@@ -424,8 +425,8 @@ export function createApp({
     const current = store.get(id);
     const version = store.version(id, Number(c.req.param('version')));
     if (!current || !version) return c.json({ error: 'not found' }, 404);
-    const { type, title, content, items } = version.note;
-    const restored = { ...current, type, title, content, items, updated_at: Math.max(Date.now(), current.updated_at + 1) };
+    const { type, title, content, items, details } = version.note;
+    const restored = { ...current, type, title, content, items, details, updated_at: Math.max(Date.now(), current.updated_at + 1) };
     const result = store.upsert(restored, { client: clientId(c), forceVersion: true });
     broadcast({ type: 'upsert', note: result.note });
     return c.json(result);

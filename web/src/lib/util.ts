@@ -12,11 +12,11 @@ export function normalize(text: string): string {
 }
 
 export function isEmpty(note: Note): boolean {
-  return !note.title.trim() && !note.content.trim() && !note.items.some((i) => i.text.trim());
+  return !note.details?.files.length && !note.title.trim() && !note.content.trim() && !note.items.some((i) => i.text.trim());
 }
 
 export function searchText(note: Note): string {
-  return normalize([note.title, note.content, ...note.items.map((i) => i.text)].join('\n'));
+  return normalize([note.title, note.content, note.details?.folder, ...(note.details?.tags ?? []), ...(note.details?.files.map(f => f.name) ?? []), ...note.items.map((i) => i.text)].join('\n'));
 }
 
 export function textToItems(text: string): ChecklistItem[] {

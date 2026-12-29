@@ -15,7 +15,7 @@ import org.json.JSONObject
 class Documents(private val host: SetupActivity, private val active: () -> Boolean) : WebChromeClient() {
     private var dialog: AlertDialog? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
-    private var pending: String? = null
+    private var pending: ByteArray? = null
     private var preview: WebView? = null
 
     private fun message(id: Int) = Toast.makeText(host, id, Toast.LENGTH_LONG).show()
@@ -49,7 +49,7 @@ class Documents(private val host: SetupActivity, private val active: () -> Boole
             Thread {
                 val status = try {
                     require(uri.scheme == "content")
-                    checkNotNull(host.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(text) }
+                    checkNotNull(host.contentResolver.openOutputStream(uri, "wt")).use { it.write(text) }
                     R.string.document_saved
                 } catch (_: Exception) { R.string.document_error }
                 host.runOnUiThread { if (!host.isDestroyed) message(status) }
@@ -68,8 +68,11 @@ class Documents(private val host: SetupActivity, private val active: () -> Boole
             val data = JSONObject(payload)
             val name = data.getString("name")
             val type = data.getString("type")
-            if (type != "application/json" && type != "text/markdown") return
-            pending = data.getString("text")
+            pending = when (type) {
+                "application/json", "text/markdown" -> data.getString("text").toByteArray()
+                "application/octet-stream" -> android.util.Base64.decode(data.getString("base64"), android.util.Base64.DEFAULT)
+                else -> return
+            }
             host.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, name), SAVE)
         } catch (_: Exception) {

@@ -203,6 +203,22 @@ a app e ao voltar do segundo plano e oculta os títulos nos avisos. Não substit
 do servidor nem encripta a base de dados. O botão Voltar fecha primeiro o menu, diálogo ou editor
 ativo. As ligações externas abrem na aplicação escolhida pelo Android.
 
+### Organização e edição na v1.6.0
+
+Atualiza primeiro o servidor. Se este ainda não reconhecer os novos campos, as notas com esses
+dados ficam pendentes no dispositivo. Faz um backup antes de atualizar.
+
+- Usa o ícone de pasta no editor para atribuir uma pasta, etiquetas separadas por vírgulas e uma cor.
+  Na lista, o mesmo ícone filtra por pasta e por todas as etiquetas selecionadas.
+- O clipe permite juntar imagens (PNG, JPEG, GIF, WebP), PDF, texto, CSV, DOCX, XLSX, PPTX, ODT e ODS.
+  Cada nota aceita até 10 anexos e 4 MiB no total. Toca num ficheiro para guardar uma cópia.
+  Os anexos ficam disponíveis offline, integram os backups JSON e aumentam o tamanho da sincronização.
+  A importação de ficheiros grandes é feita em lotes. Se for interrompida, os lotes concluídos ficam guardados.
+- Seleciona texto e usa **B**, *I* ou o S rasurado. A pré-visualização mostra a formatação sem
+  os marcadores Markdown. Desliza a barra de ferramentas para ver mais ações, incluindo desfazer e refazer.
+- A lupa do editor ou Ctrl+F procura no título, texto e itens da lista. Usa as setas para navegar.
+- Em **Menu → Personalização avançada**, escolhe a letra, o espaçamento e a cor de destaque deste dispositivo.
+
 ### Sincronização em segundo plano no Android
 
 Após iniciares sessão, o WorkManager procura alterações às notas e definições partilhadas
@@ -210,8 +226,8 @@ a cada 15 minutos, quando há ligação. O Android pode adiar a execução para 
 A app recebe alterações mesmo fechada e atualiza os alarmes locais. Se um lembrete for criado
 noutro dispositivo pouco antes da hora marcada, pode não chegar a tempo.
 
-A tarefa só recebe dados. As alterações locais pendentes ficam protegidas e são enviadas pela
-sincronização normal ao abrir a app com rede. Em **Menu → Definições Android** podes desligar
+A tarefa também envia as edições, eliminações e definições pendentes depois de confirmar a sessão.
+Se a ligação cair, os dados ficam na fila para a próxima tentativa. Em **Menu → Definições Android** podes desligar
 a tarefa ou consultar a última verificação bem-sucedida. Terminar sessão ou mudar de servidor
 cancela a tarefa anterior. Depois de uma paragem forçada, volta a abrir a app.
 

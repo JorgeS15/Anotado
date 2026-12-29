@@ -299,7 +299,7 @@
     outline: none;
     resize: none;
     overflow: hidden;
-    line-height: 1.5;
+    line-height: var(--spacing, 1.5);
   }
 
   li.done textarea {

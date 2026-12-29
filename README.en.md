@@ -147,14 +147,28 @@ from the background. The lock hides note titles in alerts. It does not replace s
 encrypt the database. Back dismisses the active menu, dialog or editor first. Android handles
 external links in a separate app.
 
+### Organizing and editing notes in v1.6.0
+
+Back up your data and update the server first. Notes with unsupported fields stay queued locally.
+
+- Use the folder icon to assign a folder, comma-separated tags and a custom color. Use the same
+  icon in the list to filter by folder and all selected tags.
+- Attach PNG, JPEG, GIF, WebP, PDF, plain text, CSV, DOCX, XLSX, PPTX, ODT or ODS files with the paperclip.
+  Each note can hold up to 10 files totaling 4 MiB. Tap a file to save a copy. Attachments are available
+  offline, included in JSON backups and increase sync traffic. Large imports run in batches.
+  Completed batches are retained if interrupted.
+- Select text for bold, italics or strikethrough. Preview hides the Markdown markers.
+  Scroll the toolbar horizontally for undo and redo. Use the magnifier or Ctrl+F to search titles, text and lists.
+- Choose a local font, line spacing and accent color under **Menu → Advanced customization**.
+
 ### Android background sync
 
 After sign-in, WorkManager checks for changes to notes and shared settings every 15 minutes
 when connected. Android can delay runs to save battery. The app updates local alarms while
 closed. A reminder created on another device shortly before it is due may arrive too late.
 
-Background sync only receives data. Pending local edits are preserved and sent by the normal
-sync when the app is opened online. Use **Menu → Android settings** to disable the job or
+After verifying the session, the job uploads pending edits, deletions and settings.
+Interrupted uploads stay queued for the next attempt. Use **Menu → Android settings** to disable the job or
 check the last successful run. Signing out or changing servers cancels the previous job.
 After a force stop, reopen the app.
 

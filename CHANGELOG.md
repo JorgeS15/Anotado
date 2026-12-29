@@ -5,7 +5,19 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
 ## [Unreleased]
 
-### Correções previstas para a v1.5.1
+## [1.6.0] - 2026-12-29
+
+### Novidades
+
+- O WorkManager envia e recebe notas, eliminações e definições mesmo com a app fechada.
+- Pastas, etiquetas, filtros combinados e cor personalizada por nota.
+- Anexos disponíveis offline e nos backups JSON, com um limite de 10 ficheiros e 4 MiB por nota.
+- Pesquisa dentro da nota, formatação com pré-visualização, desfazer e refazer no texto.
+- Escolha do tipo de letra, espaçamento e cor de destaque por dispositivo.
+
+Atualiza o servidor antes da app para sincronizar os novos campos.
+
+### Correções de estabilidade
 
 - Fechar uma nota existente sem texto já não a elimina definitivamente. A sincronização protege as edições feitas durante envios e leituras em curso.
 - Os erros de armazenamento e as definições por sincronizar ficam visíveis. Se o servidor estiver indisponível ao terminar sessão, o dispositivo bloqueia o acesso local e volta a tentar confirmar a saída.

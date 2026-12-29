@@ -40,7 +40,7 @@ class SyncWorkerTest {
     }
 
     @Test
-    fun coldPullPreservesOutboxAndUpdatesNotesAndReminders() {
+    fun coldSyncRetriesOutboxAndUpdatesNotesAndReminders() {
         val messages = LinkedBlockingQueue<String>()
         lateinit var page: NotesView
         fun js(script: String) = instrumentation.runOnMainSync { page.evaluateJavascript(script, null) }
@@ -70,8 +70,20 @@ class SyncWorkerTest {
                 seed.put({id:'edited',title:'Old',updated_at:2},'edited');
                 queue.transaction('outbox','readwrite').objectStore('outbox')
                   .put({kind:'put',note:local},'pending');
+                queue.transaction('outbox','readwrite').objectStore('outbox').put({kind:'delete',id:'gone'},'gone');
+                localStorage.setItem('anotado:settings-pending','1');
+                let fail = true;
+                const writes = [];
                 window.fetch = async (path,options) => {
-                  if (options.method && options.method !== 'GET') throw Error('unexpected write');
+                  if (options.method) {
+                    if (fail) throw Error('offline');
+                    writes.push(options.method + ' ' + path);
+                    if (path === '/api/notes/pending') {
+                      if (JSON.parse(options.body).title !== 'Local') throw Error('lost edit');
+                      return Response.json({applied:true,note:{...local,updated_at:7}});
+                    }
+                    if (path === '/api/notes/gone') return Response.json({});
+                  }
                   return new Response(JSON.stringify(path === '/api/notes' ? {notes:[
                     {...local,title:'Server',updated_at:4},
                     {id:'edited',title:'Updated',updated_at:5},
@@ -82,15 +94,22 @@ class SyncWorkerTest {
                   const req = notes.transaction('notes').objectStore('notes').getAll();
                   req.onsuccess = () => AnotadoDevice.postMessage(JSON.stringify(req.result.map(n=>n.title)));
                 };
+                await window.anotadoPull('offline');
+                fail = false;
                 await window.anotadoPull('test');
+                const count = queue.transaction('outbox').objectStore('outbox').count();
+                count.onsuccess = () => AnotadoDevice.postMessage(count.result + ':' + writes.join(','));
+
               })().catch(() => AnotadoDevice.postMessage('failed'))
             """.trimIndent())
+            assertTrue(next().startsWith("pull:offline:partial:"))
             val reply = next()
             assertTrue(reply.startsWith("pull:test:"))
             val agenda = JSONArray(reply.removePrefix("pull:test:"))
             assertEquals(setOf("Local", "New"), (0 until agenda.length()).map {
                 agenda.getJSONObject(it).getString("title")
             }.toSet())
+            assertEquals("0:DELETE /api/notes/gone,PUT /api/notes/pending,PUT /api/settings", next())
             js("window.readBack()")
             assertEquals("""["Updated","New","Local"]""", next())
             js("window.fetch = async () => new Response('', {status:401}); window.anotadoPull('expired')")

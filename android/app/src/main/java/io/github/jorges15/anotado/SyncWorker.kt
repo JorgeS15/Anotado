@@ -113,7 +113,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     Result.success()
                 }
                 else -> {
-                    Reminders.replace(c, JSONArray(reply))
+                    Reminders.replace(c, JSONArray(reply.removePrefix("partial:")))
+                    if (reply.startsWith("partial:")) return@withContext Result.retry()
                     prefs(c).edit().putLong("last", System.currentTimeMillis()).apply()
                     Result.success()
                 }

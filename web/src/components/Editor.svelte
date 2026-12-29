@@ -1,4 +1,9 @@
 <script lang="ts">
+  import Organize from './Organize.svelte';
+  import Attachments from './Attachments.svelte';
+  import Preview from './Preview.svelte';
+  import { findMatches, revealField } from '../lib/find';
+  import { emptyDetails, paper } from '../lib/details';
   import { t, tn } from '../lib/i18n';
   import { onMount, tick } from 'svelte';
   import { fly } from 'svelte/transition';
@@ -92,6 +97,7 @@
   function setColor(color: Color) {
     if (!note) return;
     note.color = color;
+    if (note.details) note.details.tint = '';
     changed();
     colorOpen = false;
   }
@@ -105,6 +111,8 @@
   function convert() {
     if (!note) return;
     if (note.type === 'text') {
+      preview = false;
+      undo = redo = [];
       note.items = textToItems(note.content);
       note.content = '';
       note.type = 'checklist';
@@ -214,7 +222,80 @@
     if (note) printNote($state.snapshot(note) as Note);
   }
 
+  let organize = $state(false);
+  let files = $state<Attachments>();
+  let preview = $state(false);
+  let searching = $state(false);
+  let searchField = $state<HTMLInputElement>();
+  let query = $state('');
+  let index = $state(-1);
+  const matches = $derived(note && searching ? findMatches(note, query) : []);
+
+  async function search() {
+    preview = false;
+    searching = true;
+    await tick();
+    searchField?.focus();
+  }
+
+  async function jump(delta: number) {
+    if (!matches.length) return;
+    index = (index < 0 && delta < 0 ? matches.length - 1 : (index + delta + matches.length) % matches.length);
+    const match = matches[index];
+    await tick();
+    const field = dialogEl?.querySelector<HTMLInputElement | HTMLTextAreaElement>(match.selector);
+    if (field) revealField(field, match.start, match.end);
+  }
+
+  let undo = $state.raw<string[]>([]);
+  let redo = $state.raw<string[]>([]);
+  let lastEdit = 0;
+  function changeText(value: string, format = false) {
+    if (!note || value === note.content) return;
+    const time = Date.now();
+    if (format || time - lastEdit > 600) undo = [...undo.slice(-29), note.content];
+    lastEdit = format ? 0 : time;
+    redo = [];
+    note.content = value;
+    changed();
+  }
+
+  function step(back: boolean) {
+    const stack = back ? undo : redo;
+    if (!note || !stack.length) return;
+    const next = stack[stack.length - 1];
+    if (back) { undo = undo.slice(0,-1); redo = [...redo, note.content]; }
+    else { redo = redo.slice(0,-1); undo = [...undo, note.content]; }
+    lastEdit = 0;
+    note.content = next;
+    changed();
+  }
+
+  async function formatText(marker: string) {
+    if (!note || !contentEl) return;
+    const { selectionStart: start, selectionEnd: end, value } = contentEl;
+    if (value.length + marker.length * 2 > LIMITS.content) return;
+    const selection = value.slice(start,end);
+    changeText(value.slice(0,start) + marker + selection + marker + value.slice(end), true);
+    await tick();
+    contentEl.focus();
+    contentEl.setSelectionRange(start + marker.length, end + marker.length);
+  }
+
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && searching && !organize) {
+      e.preventDefault();
+      e.stopPropagation();
+      searching = false;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !organize) {
+      e.preventDefault();
+      void search();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.target === contentEl && !trashed && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      step(!e.shiftKey);
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
       e.preventDefault();
       print();
@@ -278,7 +359,7 @@
   <div class="backdrop" in:fly|global={{ y: 10, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 155 }} role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
     <div
       class="editor"
-      style:--note="var(--note-{note.color})"
+      style:--note={paper(note.color, note.details?.tint)}
       role="dialog"
       aria-modal="true"
       aria-label={t('Editar nota')}
@@ -351,6 +432,42 @@
         {/if}
       </header>
 
+      {#if searching}
+        <div class="tools">
+          <input type="search" bind:this={searchField} placeholder={t('Pesquisar na nota')} bind:value={query}
+            oninput={() => index = -1} onkeydown={e => { if (e.key === 'Enter') { e.preventDefault(); jump(e.shiftKey ? -1 : 1); } }} />
+          <small>{index < 0 || !matches.length ? 0 : index + 1}/{matches.length}</small>
+          <button title={t('Anterior')} disabled={!matches.length} onclick={() => jump(-1)}>↑</button>
+          <button title={t('Seguinte')} disabled={!matches.length} onclick={() => jump(1)}>↓</button>
+          <button title={t('Fechar pesquisa')} onclick={() => searching = false}><Icon name="close" size={18}/></button>
+        </div>
+      {:else}
+        <div class="tools">
+          <button title={t('Pesquisar na nota')} onclick={search}><Icon name="search" size={19}/></button>
+          {#if !trashed}
+            <button title={t('Pastas e etiquetas')} onclick={() => organize = true}><Icon name="folder" size={19}/></button>
+            <button title={t('Anexar ficheiro')} onclick={() => files?.choose()}><Icon name="clip" size={19}/></button>
+          {/if}
+          {#if note.type === 'text'}
+            <button aria-pressed={preview} onclick={() => preview = !preview}>{preview ? t('Editar') : t('Pré-visualizar')}</button>
+            {#if !trashed && !preview}
+              <button title={t('Negrito')} onclick={() => formatText('**')}><strong>B</strong></button>
+              <button title={t('Itálico')} onclick={() => formatText('_')}><em>I</em></button>
+              <button title={t('Rasurado')} onclick={() => formatText('~~')}><s>S</s></button>
+              <button title={t('Desfazer')} disabled={!undo.length} onclick={() => step(true)}>↶</button>
+              <button title={t('Refazer')} disabled={!redo.length} onclick={() => step(false)}>↷</button>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+      {#if organize}
+        <Organize initial={note.details ?? emptyDetails()} close={() => organize = false}
+          apply={value => {
+            if (note) { note.details = { ...value, files: note.details?.files ?? [] }; changed(); }
+            organize = false;
+          }} />
+      {/if}
+
       {#if store.storageError}
         <p class="banner warning" role="alert">{t('Falha ao guardar no dispositivo. Mantém a app aberta e liberta espaço.')}</p>
       {/if}
@@ -375,7 +492,14 @@
             }
           }} />
 
+        {#if note.details?.folder || note.details?.tags.length}
+          <small class="meta">{note.details.folder} {note.details.tags.map(v => '#' + v).join(' ')}</small>
+        {/if}
+        <Attachments bind:this={files} {note} {changed} {notify} />
         {#if note.type === 'text'}
+          {#if preview}
+            <Preview text={note.content} />
+          {:else}
           <textarea
             class="content"
             placeholder={t('Escreve aqui…')}
@@ -383,8 +507,9 @@
             bind:this={contentEl}
             value={note.content}
             use:autogrow={note.content}
-            oninput={(e) => { note.content = e.currentTarget.value; changed(); }}
+            oninput={(e) => { changeText(e.currentTarget.value); }}
             readonly={trashed}></textarea>
+          {/if}
           {#if links.length}
             <div class="links">
               {#each links as url (url)}
@@ -396,7 +521,7 @@
           <Checklist
             items={note.items}
             readonly={trashed}
-            {hideDone}
+            hideDone={hideDone && !searching}
             onchange={changed}
             ontogglehidden={toggleHidden} />
         {/if}
@@ -482,7 +607,14 @@
     padding: 8px;
   }
 
+  .tools { display:flex; flex:none; align-items:center; padding:0 6px; gap:2px; overflow-x:auto; border-block:1px solid var(--border); scrollbar-width:thin }
+  .tools button { flex:none; min-width:40px; min-height:42px; display:grid; place-items:center; padding:0 7px; border-radius:10px }
+  .tools button:hover,.tools button[aria-pressed=true] { background:var(--border) }
+  .tools button:disabled { opacity:.35 }
+  .tools input { flex:1; min-width:65px; padding:6px; background:transparent; border:none }
+  .meta { overflow-wrap:anywhere; margin-bottom:10px }
   .body {
+    font-family:var(--reading-font, var(--font));
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -538,7 +670,7 @@
     outline: none;
     resize: none;
     overflow: hidden;
-    line-height: 1.55;
+    line-height: var(--spacing, 1.55);
     padding: 0;
   }
 
