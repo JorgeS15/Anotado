@@ -3,6 +3,25 @@
 Todas as alterações relevantes do Anotado. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/)
 e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
+## [1.5.0] - 2026-12-29
+
+### Android
+
+- A pesquisa, as notas e os controlos ficam entre a barra de estado e a barra de navegação, tanto com gestos como com três botões.
+- As barras e os ecrãs nativos acompanham o tema claro, escuro ou automático. O novo ícone adaptativo suporta as cores do sistema em lançadores compatíveis.
+
+### Notas e sincronização
+
+- Toca na nuvem para consultar a última atualização das notas, ver as alterações pendentes e os erros ou escolher **Sincronizar agora**.
+- Na vista de notas, desliza para a direita para arquivar ou para a esquerda para mover para o lixo. Toca em **Anular** para desfazer. Os gestos ficam desativados durante a seleção e a ordenação manual.
+- Alterna entre grelha, lista e vista compacta. Em **Menu → Texto das notas**, ajusta o tamanho do texto de 90% a 130% sem alterar o tamanho dos menus.
+- O botão **+** passou para o cabeçalho para deixar os cartões visíveis. Os filtros de cor e os botões têm áreas de toque maiores.
+- Ao editar notas longas, o texto desliza independentemente das ferramentas e do rodapé. As animações de abertura e regresso à lista respeitam a preferência de movimento reduzido.
+
+### Atualização
+
+Instala o APK oficial sobre a versão oficial anterior. Se usas a versão experimental Anotado Offline, sincroniza primeiro e confirma que as notas aparecem na app oficial antes de remover a experimental.
+
 ## [1.4.0] - 2026-12-28
 
 ### Novidades no Android
