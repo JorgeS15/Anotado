@@ -1,3 +1,4 @@
+import { device, embedded } from './android';
 import { t } from './i18n';
 import type { Note } from './types';
 
@@ -22,6 +23,10 @@ export function fileName(note: Note, ext: string): string {
 }
 
 export function download(name: string, text: string, type = 'text/markdown') {
+  if (embedded) {
+    device('export:' + JSON.stringify({ name, text, type }));
+    return;
+  }
   const blob = new Blob([text], { type: `${type};charset=utf-8` });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -50,6 +55,10 @@ export function printNote(note: Note) {
   li.sub { padding-left: 1.5em; }
   li.done { color: #666; text-decoration: line-through; }
 </style></head><body>${note.title ? `<h1>${escape(note.title)}</h1>` : ''}${body}</body></html>`;
+  if (embedded) {
+    device('print:' + html);
+    return;
+  }
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
   frame.srcdoc = html;

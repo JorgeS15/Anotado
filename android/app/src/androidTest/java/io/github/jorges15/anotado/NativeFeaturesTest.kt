@@ -39,13 +39,16 @@ class NativeFeaturesTest {
         val at = System.currentTimeMillis() + 600000
         fun replace(time: Long) = Reminders.replace(context, JSONArray("""[{"id":"one","at":$time}]"""))
         replace(at)
+        assertTrue(Reminders.scheduled(context, "one", at))
         assertTrue(agenda().contains(at.toString()))
         replace(at + 60000)
+        assertFalse(Reminders.scheduled(context, "one", at))
         Reminders.restore(context)
         assertFalse(agenda().contains(at.toString()))
         assertTrue(agenda().contains((at + 60000).toString()))
         Reminders.replace(context, JSONArray())
         assertEquals("{}", agenda())
+        assertFalse(Reminders.scheduled(context, "one", at + 60000))
         replace(at - 700000)
         assertEquals("{}", agenda())
     }
@@ -85,6 +88,26 @@ class NativeFeaturesTest {
                 Thread.sleep(500)
             }
             fail("Native messaging unavailable")
+        }
+    }
+
+    @Test
+    fun rendererRecoveryReplacesThePageOnlyOnce() {
+        ActivityScenario.launch(SetupActivity::class.java).use { scenario ->
+            lateinit var previous: NotesView
+            repeat(2) { attempt ->
+                scenario.onActivity { activity ->
+                    val root = activity.findViewById<ViewGroup>(android.R.id.content)
+                    previous = root.getChildAt(0) as NotesView
+                    activity.rendererLost(previous)
+                }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val root = activity.findViewById<ViewGroup>(android.R.id.content)
+                    assertNotSame(previous, root.getChildAt(0))
+                    assertEquals(attempt == 0, root.getChildAt(0) is NotesView)
+                }
+            }
         }
     }
 

@@ -29,6 +29,9 @@ import org.json.JSONException
  * apps and the app shortcuts into the matching page of the web app.
  */
 class SetupActivity : FragmentActivity() {
+    private val documents = Documents(this) { foreground && !lock.locked }
+    private var recovered = false
+    private var needsRecovery = false
     private lateinit var lock: AppLock
     private lateinit var device: DeviceSettings
     private var foreground = false
@@ -42,7 +45,7 @@ class SetupActivity : FragmentActivity() {
         if (dark) setTheme(R.style.Theme_AnotadoDark)
         super.onCreate(savedInstanceState)
         configureSystemBars()
-        lock = AppLock(this) { deliverReminder() }
+        lock = AppLock(this) { recoverIfNeeded(); deliverReminder() }
         device = DeviceSettings(this, lock)
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
@@ -156,6 +159,17 @@ class SetupActivity : FragmentActivity() {
                 applyPalette(findViewById(android.R.id.content))
                 if (data == "theme:auto") page.evaluateJavascript("window.anotadoSystemTheme?.($dark)", null)
             }
+            foreground && !lock.locked && data.startsWith("export:") -> documents.save(data.substringAfter(':'))
+            foreground && !lock.locked && data.startsWith("print:") -> documents.print(data.substringAfter(':'))
+            data.startsWith("alarm:") -> {
+                val alarm = try { org.json.JSONObject(data.substringAfter(':')) } catch (_: JSONException) { return }
+                val status = when {
+                    !Reminders.scheduled(this, alarm.optString("id"), alarm.optLong("at")) -> "failed"
+                    !Reminders.enabled(this) -> "blocked"
+                    else -> "scheduled"
+                }
+                page.evaluateJavascript("window.anotadoAlarm?.('$status')", null)
+            }
             data == "ready" -> {
                 pageReady = true
                 deliverReminder()
@@ -185,6 +199,7 @@ class SetupActivity : FragmentActivity() {
         }
         pageReady = false
         notes = page
+        page.webChromeClient = documents
         setContentView(page)
         SyncWorker.attach(page)
         if (Server.get(this) != server) {
@@ -196,6 +211,33 @@ class SetupActivity : FragmentActivity() {
     }
 
     private var notes: NotesView? = null
+
+    fun rendererLost(page: NotesView) {
+        if (page !== notes) return
+        notes = null
+        pageReady = false
+        documents.cancel()
+        SyncWorker.detach(page)
+        (page.parent as? android.view.ViewGroup)?.removeView(page)
+        page.destroy()
+        needsRecovery = true
+        window.decorView.post { recoverIfNeeded() }
+    }
+
+    private fun recoverIfNeeded() {
+        if (!needsRecovery || !foreground || lock.locked || isDestroyed || isFinishing) return
+        needsRecovery = false
+        // Never re-run a shared intent. A second failure requires explicit user action.
+        val server = Server.get(this)
+        if (recovered || server == null) {
+            buildForm(server)
+            error.text = getString(R.string.web_error)
+        } else {
+            recovered = true
+            open(server, "/")
+            android.widget.Toast.makeText(this, R.string.recovered, android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
 
     @Deprecated("Legacy Android back button")
     override fun onBackPressed() = back()
@@ -217,6 +259,7 @@ class SetupActivity : FragmentActivity() {
         super.onResume()
         foreground = true
         lock.unlock()
+        recoverIfNeeded()
         deliverReminder()
         Reminders.restore(this)
     }
@@ -224,6 +267,12 @@ class SetupActivity : FragmentActivity() {
     override fun onPause() {
         foreground = false
         super.onPause()
+    }
+
+    @Deprecated("Compatibility with the bundled FragmentActivity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        documents.result(requestCode, if (resultCode == RESULT_OK) data?.data else null)
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
@@ -236,6 +285,7 @@ class SetupActivity : FragmentActivity() {
     }
 
     override fun onStop() {
+        documents.dismissDialog()
         device.dismiss()
         lock.shield()
         super.onStop()
@@ -243,6 +293,7 @@ class SetupActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        documents.cancel()
         notes?.let {
             SyncWorker.detach(it)
             (it.parent as? android.view.ViewGroup)?.removeView(it)

@@ -68,6 +68,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private var target: NotesView? = null
 
     private fun finish() {
+        target?.onRendererLost = null
         target?.onPull = null
         target = null
         temporary?.destroy()
@@ -84,6 +85,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         try {
             val page = editor.get() ?: NotesView(c, server).also { temporary = it }
             target = page
+            page.onRendererLost = { result.complete("retry") }
             // WorkManager reuses the work ID across periods. Only accept this run's reply.
             val token = java.util.UUID.randomUUID().toString()
             val prefix = "pull:$token:"

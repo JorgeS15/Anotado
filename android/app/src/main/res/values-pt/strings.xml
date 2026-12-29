@@ -33,4 +33,7 @@
     <string name="sync_on">Sincronização em segundo plano · ativa (15 min)</string>
     <string name="sync_off">Sincronização em segundo plano · desligada</string>
     <string name="sync_last">Sincronização em segundo plano · última verificação %1$s</string>
+    <string name="document_error">Não foi possível abrir ou guardar o documento.</string>
+    <string name="recovered">O Anotado reabriu. Verifica as últimas alterações.</string>
+    <string name="document_saved">Documento guardado.</string>
 </resources>

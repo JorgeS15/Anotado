@@ -79,10 +79,8 @@
   /** Cleans up the note when the editor closes. Called by the parent. */
   export function finish() {
     if (!note || trashed) return;
-    if (isEmpty(note)) {
-      if (store.notes[id]) store.discard(id);
-      return;
-    }
+    // Never turn a text edit into a permanent deletion.
+    if (isEmpty(note) && !store.notes[id]) return;
     const filled = note.items.filter((i) => i.text.trim());
     const cleaned = filled.length !== note.items.length;
     if (cleaned) note.items = filled;
@@ -298,6 +296,7 @@
             <Icon name="pin" />
           </button>
           <ReminderPicker
+            {id}
             value={note.reminder_at}
             onchange={(at) => {
               note.reminder_at = at;
@@ -352,6 +351,9 @@
         {/if}
       </header>
 
+      {#if store.storageError}
+        <p class="banner warning" role="alert">{t('Falha ao guardar no dispositivo. Mantém a app aberta e liberta espaço.')}</p>
+      {/if}
       <div class="body scroll">
         {#if trashed}
           <p class="banner">{t('Esta nota está no lixo. Restaura-a para a editar.')}</p>
@@ -363,8 +365,8 @@
           class="title"
           placeholder={t('Título')}
           maxlength={LIMITS.title}
-          bind:value={note.title}
-          oninput={changed}
+          value={note.title}
+          oninput={(e) => { note.title = e.currentTarget.value; changed(); }}
           readonly={trashed}
           onkeydown={(e) => {
             if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) {
@@ -379,9 +381,9 @@
             placeholder={t('Escreve aqui…')}
             maxlength={LIMITS.content}
             bind:this={contentEl}
-            bind:value={note.content}
+            value={note.content}
             use:autogrow={note.content}
-            oninput={changed}
+            oninput={(e) => { note.content = e.currentTarget.value; changed(); }}
             readonly={trashed}></textarea>
           {#if links.length}
             <div class="links">
