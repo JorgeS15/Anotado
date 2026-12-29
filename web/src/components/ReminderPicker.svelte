@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { device, embedded } from '../lib/android';
+  import { tick } from 'svelte';
+  import { alarmStatus, embedded } from '../lib/android';
   import { t } from '../lib/i18n';
   import { enablePush, pushState } from '../lib/push';
   import { formatReminder } from '../lib/util';
@@ -7,10 +8,12 @@
   import Popover from './Popover.svelte';
 
   let {
+    id,
     value,
     onchange,
     notify,
   }: {
+    id: string;
     value: number | null | undefined;
     onchange: (at: number | null) => void;
     notify: (message: string) => void;
@@ -47,6 +50,10 @@
   });
 
   async function set(ts: number | null, close: () => void) {
+    if (embedded && ts !== null && ts <= Date.now()) {
+      notify(t('Escolhe uma data e hora futuras.'));
+      return;
+    }
     close();
     onchange(ts);
     if (ts === null) {
@@ -54,8 +61,11 @@
       return;
     }
     if (embedded) {
-      device('permission');
-      notify(t('Lembrete para {when}', { when: formatReminder(ts) }));
+      await tick(); // The agenda effect posts the schedule before the native check.
+      const result = await alarmStatus(id, ts);
+      if (result === 'scheduled') notify(t('Lembrete para {when}', { when: formatReminder(ts) }));
+      else if (result === 'blocked') notify(t('Lembrete guardado. Verifica as notificações nas definições Android.'));
+      else notify(t('Não foi possível confirmar o alarme.'));
       return;
     }
     // Ask for notifications the first time a reminder is set on this device.

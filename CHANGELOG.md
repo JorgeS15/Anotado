@@ -3,6 +3,16 @@
 Todas as alterações relevantes do Anotado. O formato segue [Keep a Changelog](https://keepachangelog.com/pt-PT/1.1.0/)
 e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
+## [Unreleased]
+
+### Correções previstas para a v1.5.1
+
+- Fechar uma nota existente sem texto já não a elimina definitivamente. A sincronização protege as edições feitas durante envios e leituras em curso.
+- Os erros de armazenamento e as definições por sincronizar ficam visíveis. Se o servidor estiver indisponível ao terminar sessão, o dispositivo bloqueia o acesso local e volta a tentar confirmar a saída.
+- No Android, os diálogos de confirmação e de modelos, a importação de ficheiros, a exportação em JSON e Markdown e a impressão usam os controlos do sistema.
+- Os lembretes do Android verificam o horário e a disponibilidade das notificações. Uma falha ao ler os dados locais preserva os alarmes existentes.
+- A app tenta reabrir a interface uma vez se o Android encerrar o processo da WebView. Verifica as últimas edições após a recuperação.
+
 ## [1.5.0] - 2026-12-29
 
 ### Android

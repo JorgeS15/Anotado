@@ -12,6 +12,7 @@ import java.io.IOException
 @SuppressLint("SetJavaScriptEnabled")
 class NotesView(context: Context, server: String) : WebView(context) {
     private val host = context as? SetupActivity
+    var onRendererLost: (() -> Unit)? = null
     var onPull: ((String) -> Unit)? = null
 
     fun pull(token: String) {
@@ -44,6 +45,12 @@ class NotesView(context: Context, server: String) : WebView(context) {
             }
         }
         webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                if (host != null) host.rendererLost(this@NotesView)
+                else onRendererLost?.invoke()
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.isForMainFrame && request.hasGesture() && !request.isRedirect) {
                     host?.externalLink(request.url)

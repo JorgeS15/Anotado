@@ -1,6 +1,7 @@
 import { t, tn } from './i18n';
 import { PasskeyCancelled, loginWithPasskey } from './passkeys';
-import { createStore, del, delMany, entries, set, setMany, values } from 'idb-keyval';
+import { uid } from './util';
+import { clear, promisifyRequest, createStore, del, delMany, entries, set, setMany, values } from 'idb-keyval';
 import { clientId, now, syncClock } from './clock';
 import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVersion, type PasskeyInfo, type ServerStatus, type SessionInfo, type Settings, type UpdateInfo } from './types';
 
@@ -14,7 +15,23 @@ import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVe
  * pushes changes from other devices back over Server-Sent Events.
  */
 
-type OutboxEntry = { kind: 'put'; note: Note } | { kind: 'delete'; id: string };
+type OutboxEntry = ({ kind: 'put'; note: Note } | { kind: 'delete'; id: string }) & { revision?: string };
+
+// Compare and delete inside one transaction, including when a second tab edits the same note.
+function acknowledge(id: string, entry: OutboxEntry) {
+  return outboxDb<boolean>('readwrite', (db) => {
+    const request = db.get(id);
+    let matched = false;
+    request.onsuccess = () => {
+      const current = request.result as OutboxEntry | undefined;
+      // Entries written before 1.5.1 have no revision.
+      matched = !current || (entry.revision ? current.revision === entry.revision
+        : JSON.stringify(current) === JSON.stringify(entry));
+      if (matched && current) db.delete(id);
+    };
+    return promisifyRequest(db.transaction).then(() => matched);
+  });
+}
 
 export class HttpError extends Error {
   status: number;
@@ -26,6 +43,7 @@ export class HttpError extends Error {
 
 const notesDb = createStore('anotado-notes', 'notes');
 const outboxDb = createStore('anotado-outbox', 'outbox');
+const SIGNED_OUT = 'anotado:signed-out';
 const AUTH_KEY = 'anotado:authed';
 const SETTINGS_KEY = 'anotado:settings';
 const SETTINGS_PENDING_KEY = 'anotado:settings-pending';
@@ -82,8 +100,9 @@ function storeSettings(settings: Settings, pending: boolean) {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     if (pending) localStorage.setItem(SETTINGS_PENDING_KEY, '1');
     else localStorage.removeItem(SETTINGS_PENDING_KEY);
+    return true;
   } catch {
-    /* ignore */
+    return false;
   }
 }
 
@@ -95,11 +114,11 @@ function settingsPending(): boolean {
   }
 }
 
-function hadAuth(): boolean {
+function hadAuth(): boolean | undefined {
   try {
-    return localStorage.getItem(AUTH_KEY) === '1';
+    return !localStorage.getItem(SIGNED_OUT) && localStorage.getItem(AUTH_KEY) === '1';
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -107,11 +126,38 @@ class NoteStore {
   notes = $state<Record<string, Note>>({});
   auth = $state<'unknown' | 'yes' | 'no'>('unknown');
   online = $state(true);
+  storageError = $state(false);
+  readFailed = $state(false);
+  logoutPending = $state(false);
+  settingsDirty = $state(settingsPending());
+  settingsError = $state(false);
+  private settingsRevision = 0;
+  private sendingSettings = false;
+  private epoch = 0;
+  private latestPull = 0;
+  private writes = Promise.resolve();
+  private unsaved = new Map<string, OutboxEntry>();
+
+  private changed(id: string) {
+    this.liveChanges.set(id, ++this.liveSeq);
+  }
+
   lastRefresh = $state(0);
   refreshing = $state(false);
 
   async refreshNow() {
     if (this.refreshing || this.auth !== 'yes') return;
+    if (this.storageError) {
+      // Rebuild the local cache before clearing the persistent warning.
+      try {
+        for (const [id, entry] of this.unsaved) this.stage(id, entry);
+        await this.writes;
+        if (this.unsaved.size) return;
+        await setMany(Object.values(this.notes).map(n => [n.id, snapshot(n)]), notesDb);
+        if (!storeSettings(this.settings, this.settingsDirty)) return;
+        this.storageError = false;
+      } catch { return; }
+    }
     this.refreshing = true;
     try {
       // Retry the network even if the last automatic attempt marked us offline.
@@ -154,17 +200,41 @@ class NoteStore {
     const [stored, outbox] = await Promise.all([values<Note>(notesDb), entries<string, OutboxEntry>(outboxDb)]);
     const map: Record<string, Note> = {};
     for (const note of stored) map[note.id] = note;
+    // The outbox is the write-ahead journal. Replay interrupted cache writes on startup.
+    for (const [id, entry] of outbox) {
+      this.outboxIds.add(id);
+      if (entry.kind === 'put') map[id] = entry.note;
+      else delete map[id];
+    }
     this.notes = map;
-    for (const [id] of outbox) this.outboxIds.add(id);
     this.pending = this.outboxIds.size;
   }
 
   async init() {
+    window.addEventListener('online', () => {
+      if (this.logoutPending) void this.revoke();
+    });
+    window.addEventListener('storage', (event) => {
+      if (event.key === SIGNED_OUT && event.newValue && this.auth === 'yes') location.reload();
+    });
+    try {
+      if (localStorage.getItem(SIGNED_OUT)) {
+        this.loaded = true;
+        this.auth = 'no';
+        this.logoutPending = localStorage.getItem(SIGNED_OUT) === 'pending';
+        if (this.logoutPending) await this.revoke();
+        // Do not probe /api/session here: some reverse proxies automatically issue a session.
+        this.passkeysAvailable = localStorage.getItem('anotado:offer-passkey') === '1';
+        return;
+      }
+    } catch { this.readFailed = true; return; }
     try { this.lastRefresh = Number(localStorage.getItem('anotado:last-refresh')) || 0; } catch { /* private mode */ }
     try {
       await this.loadLocal();
     } catch (err) {
       console.warn('IndexedDB indisponível', err);
+      this.readFailed = true;
+      return;
     }
     this.loaded = true;
     // Ask the browser not to evict the offline copy when storage runs low.
@@ -183,6 +253,7 @@ class NoteStore {
   // --- Auth ------------------------------------------------------------------
 
   async checkSession() {
+    const epoch = this.epoch;
     try {
       const sentAt = Date.now();
       const session = await api<{
@@ -192,6 +263,7 @@ class NoteStore {
         trash_days?: number;
         update?: UpdateInfo | null;
       }>('/api/session');
+      if (epoch !== this.epoch) return;
       this.passkeysAvailable = session.passkeys === true;
       const { authenticated, now: serverNow } = session;
       syncClock(serverNow, sentAt, Date.now());
@@ -200,9 +272,12 @@ class NoteStore {
       this.online = true;
       this.setAuth(authenticated);
     } catch {
+      if (epoch !== this.epoch) return;
       // Offline: trust the last known state so the notes stay usable.
       this.online = false;
-      this.auth = hadAuth() ? 'yes' : 'no';
+      const cached = hadAuth();
+      if (cached === undefined) { this.readFailed = true; return; }
+      this.auth = cached ? 'yes' : 'no';
       this.startRetry();
     }
   }
@@ -227,6 +302,7 @@ class NoteStore {
         return t(body.error ?? 'Não foi possível entrar.');
       }
       this.codeRequired = false;
+      if (this.resumeAfterLogin()) return null;
       this.online = true;
       this.setAuth(true);
       return null;
@@ -243,6 +319,7 @@ class NoteStore {
       if (err instanceof PasskeyCancelled) return null;
       return err instanceof TypeError ? t('Sem ligação ao servidor.') : t('Não foi possível entrar com esta passkey.');
     }
+    if (this.resumeAfterLogin()) return null;
     this.online = true;
     this.setAuth(true);
     return null;
@@ -304,22 +381,54 @@ class NoteStore {
     await api(`/api/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' });
   }
 
+  private resumeAfterLogin() {
+    if (!localStorage.getItem(SIGNED_OUT)) return false;
+    localStorage.removeItem(SIGNED_OUT);
+    localStorage.removeItem('anotado:offer-passkey');
+    location.reload();
+    return true;
+  }
+
+  revoking = $state(false);
+  private revocation?: Promise<void>;
+  revoke() {
+    if (this.revocation) return this.revocation;
+    this.revoking = true;
+    this.revocation = (async () => {
+      try {
+        const response = await fetch('/api/logout', { method: 'POST', signal: AbortSignal.timeout(8000) });
+        if (!response.ok) return;
+        localStorage.setItem(SIGNED_OUT, 'done');
+        this.logoutPending = false;
+      } catch { /* Keep the local lock across restarts. */ }
+    })().finally(() => { this.revocation = undefined; this.revoking = false; });
+    return this.revocation;
+  }
+
   async logout() {
+    try { localStorage.setItem(SIGNED_OUT, 'pending'); }
+    catch { this.storageError = true; return; }
+    try { localStorage.setItem('anotado:offer-passkey', this.passkeysAvailable ? '1' : '0'); }
+    catch { /* Optional display hint only. */ }
+    this.logoutPending = true;
+    this.setAuth(false);
+    this.stopRetry();
+    clearTimeout(this.saveTimer);
+    this.dirty.clear();
+    this.unsaved.clear();
     this.lastRefresh = 0;
-    try { localStorage.removeItem('anotado:last-refresh'); } catch { /* private mode */ }
-    await fetch('/api/logout', { method: 'POST' }).catch(() => {});
-    this.events?.close();
-    this.events = undefined;
-    await Promise.all([delMany(Object.keys(this.notes), notesDb), delMany([...this.outboxIds], outboxDb)]).catch(
-      () => {},
-    );
+    localStorage.removeItem('anotado:last-refresh');
     this.notes = {};
     this.rejected = {};
     this.settings = { color_names: {}, templates: [], order: [] };
     storeSettings(this.settings, false);
+    this.settingsDirty = false;
     this.outboxIds.clear();
     this.pending = 0;
-    this.setAuth(false);
+    const remote = this.revoke();
+    await this.writes;
+    await Promise.all([clear(notesDb), clear(outboxDb)]).catch(() => { this.storageError = true; });
+    await remote;
   }
 
   /** Signs out every other device (e.g. a lost phone). This one stays signed in. */
@@ -333,6 +442,7 @@ class NoteStore {
   }
 
   private setAuth(authenticated: boolean) {
+    if (!authenticated) this.epoch++;
     rememberAuth(authenticated);
     this.auth = authenticated ? 'yes' : 'no';
     if (authenticated) {
@@ -349,6 +459,7 @@ class NoteStore {
   /** Saves a note (new or changed). Stamps `updated_at` unless `touch` is false. */
   put(note: Note, touch = true) {
     if (touch) note.updated_at = Math.max(now(), note.updated_at + 1);
+    this.changed(note.id);
     this.notes[note.id] = note;
     this.dirty.add(note.id);
     clearTimeout(this.saveTimer);
@@ -365,17 +476,8 @@ class NoteStore {
     this.dirty.delete(id);
     delete this.rejected[id];
     delete this.notes[id];
-    del(id, notesDb).catch(() => {});
+    this.changed(id);
     this.queue({ kind: 'delete', id });
-  }
-
-  /** Drops a note that never left this device (e.g. a new, empty note). */
-  discard(id: string) {
-    if (this.outboxIds.has(id) || this.dirty.has(id)) {
-      this.purge(id);
-    } else {
-      delete this.notes[id];
-    }
   }
 
   persistNow() {
@@ -384,21 +486,29 @@ class NoteStore {
     const ids = [...this.dirty];
     this.dirty.clear();
     const snapshots = ids.map((id) => this.notes[id]).filter(Boolean).map(snapshot);
-    setMany(
-      snapshots.map((n) => [n.id, n]),
-      notesDb,
-    ).catch(() => {});
     for (const note of snapshots) this.queue({ kind: 'put', note }, false);
     this.flush();
   }
 
   private queue(entry: OutboxEntry, flush = true) {
     const id = entry.kind === 'put' ? entry.note.id : entry.id;
+    entry.revision = uid();
     this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
     this.outboxIds.add(id);
     this.pending = this.outboxIds.size;
-    set(id, entry, outboxDb).catch(() => {});
+    this.unsaved.set(id, entry);
+    this.stage(id, entry);
     if (flush) this.flush();
+  }
+
+  private stage(id: string, entry: OutboxEntry) {
+    this.writes = this.writes.then(async () => {
+      if (this.unsaved.get(id) !== entry) return;
+      await set(id, entry, outboxDb);
+      if (entry.kind === 'put') await set(id, entry.note, notesDb);
+      else await del(id, notesDb);
+      if (this.unsaved.get(id) === entry) this.unsaved.delete(id);
+    }).catch(() => { this.storageError = true; });
   }
 
   private hasPending(id: string) {
@@ -410,6 +520,7 @@ class NoteStore {
   async sync() {
     if (this.auth !== 'yes') return;
     this.connectEvents();
+    for (const [id, entry] of this.unsaved) this.stage(id, entry);
     this.persistNow();
     await this.flush();
     if (this.online) await Promise.all([this.pull(), this.syncSettings()]);
@@ -419,30 +530,41 @@ class NoteStore {
 
   saveSettings(settings: Settings) {
     this.settings = settings;
-    storeSettings(settings, true);
+    this.settingsRevision++;
+    this.settingsDirty = true;
+    if (!storeSettings(settings, true)) this.storageError = true;
     this.syncSettings();
   }
 
   /** Sends local settings changes, or fetches the server's when there are none. */
   private async syncSettings() {
     if (this.auth !== 'yes') return;
+    if (this.sendingSettings || (settingsPending() && !this.settingsDirty)) return;
+    const epoch = this.epoch;
+    const revision = this.settingsRevision;
+    this.sendingSettings = true;
     try {
-      const pending = settingsPending();
+      const pending = this.settingsDirty;
       const sent = pending ? $state.snapshot(this.settings) : undefined;
       const result = await api<Settings>('/api/settings', pending ? { method: 'PUT', body: JSON.stringify(sent) } : undefined);
-      // Keep a change made while the request was running; it is sent next time.
-      if (pending && JSON.stringify($state.snapshot(this.settings)) !== JSON.stringify(sent)) return;
+      if (epoch !== this.epoch || revision !== this.settingsRevision) return;
+      this.settingsError = false;
+      this.settingsDirty = false;
       this.settings = result;
-      storeSettings(result, false);
+      if (!storeSettings(result, false)) this.storageError = true;
     } catch (err) {
-      if (err instanceof HttpError && err.status === 400) storeSettings(this.settings, false);
+      if (epoch === this.epoch) this.settingsError = true;
+    } finally {
+      this.sendingSettings = false;
+      if (epoch === this.epoch && this.settingsDirty && revision !== this.settingsRevision) void this.syncSettings();
     }
   }
 
   private applySettings(settings: Settings) {
-    if (settingsPending()) return;
+    if (this.settingsDirty || settingsPending()) return;
+    this.settingsRevision++;
     this.settings = settings;
-    storeSettings(settings, false);
+    if (!storeSettings(settings, false)) this.storageError = true;
   }
 
   /** Pushes the outbox to the server, in order. Safe to call any time. */
@@ -452,12 +574,17 @@ class NoteStore {
       this.flushAgain = true;
       return this.flushing;
     }
+    const epoch = this.epoch;
     this.flushing = (async () => {
       do {
         this.flushAgain = false;
-        const outbox = await entries<string, OutboxEntry>(outboxDb).catch(() => []);
+        await this.writes;
+        const versions = new Map(this.versions);
+        const outbox = await entries<string, OutboxEntry>(outboxDb);
         for (const [id, entry] of outbox) {
-          const version = this.versions.get(id) ?? 0;
+          if (epoch !== this.epoch) return;
+          const version = versions.get(id) ?? 0;
+          if (this.unsaved.has(id) || this.dirty.has(id) || (this.versions.get(id) ?? 0) !== version) continue;
           let keep = false;
           try {
             if (entry.kind === 'put') {
@@ -467,6 +594,7 @@ class NoteStore {
                 `/api/notes/${encodeURIComponent(id)}`,
                 { method: 'PUT', body: JSON.stringify({ ...entry.note, synced }) },
               );
+              if (epoch !== this.epoch) return;
               if (res.conflict) this.applyRemote(res.conflict, true);
               delete this.rejected[id];
               if (res.applied) {
@@ -478,8 +606,11 @@ class NoteStore {
             } else {
               await api(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
             }
+            if (epoch !== this.epoch) return;
+            this.changed(id);
             this.online = true;
           } catch (err) {
+            if (epoch !== this.epoch) return;
             if (err instanceof HttpError && err.status === 401) {
               this.setAuth(false);
               return;
@@ -493,7 +624,8 @@ class NoteStore {
                   : t('O servidor recusou esta nota ({error}). Fica guardada só neste dispositivo.', { error: err.message });
                 keep = true;
               } else {
-                console.warn('Apagar recusado pelo servidor; ignorado.', entry, err);
+                keep = true;
+                this.rejected[id] = t('O servidor recusou a eliminação.');
               }
             } else {
               this.online = false;
@@ -502,13 +634,15 @@ class NoteStore {
             }
           }
           if (!keep && (this.versions.get(id) ?? 0) === version) {
-            this.outboxIds.delete(id);
-            await del(id, outboxDb).catch(() => {});
+            if (await acknowledge(id, entry) && (this.versions.get(id) ?? 0) === version) {
+              this.outboxIds.delete(id);
+              delete this.rejected[id];
+            }
           }
         }
         this.pending = this.outboxIds.size;
       } while (this.flushAgain);
-    })().finally(() => {
+    })().catch(() => { this.storageError = true; }).finally(() => {
       this.flushing = undefined;
       this.pending = this.outboxIds.size;
     });
@@ -517,6 +651,8 @@ class NoteStore {
 
   /** Fetches the full server state and reconciles it with local data. */
   async pull(background = false) {
+    const epoch = this.epoch;
+    const request = ++this.latestPull;
     const startedAt = this.liveSeq;
     // Changed by a live event after the request started: the response is older than what we have.
     const newer = (id: string) => (this.liveChanges.get(id) ?? 0) > startedAt;
@@ -528,9 +664,11 @@ class NoteStore {
       } : undefined)).notes;
       if (!Array.isArray(serverNotes) || serverNotes.some((n) => !n || typeof n.id !== 'string'
           || !Number.isFinite(n.updated_at) || typeof n.title !== 'string')) throw new Error('Invalid notes');
+      if (request !== this.latestPull || epoch !== this.epoch) return false;
       if (background && (this.auth !== 'yes' || !hadAuth())) return false;
       this.online = true;
     } catch (err) {
+      if (epoch !== this.epoch || request !== this.latestPull) return false;
       if (err instanceof HttpError && err.status === 401) this.setAuth(false);
       else this.online = false;
       return false;
@@ -561,8 +699,10 @@ class NoteStore {
       ),
       delMany(removed, notesDb),
     ]).catch((err) => {
+      this.storageError = true;
       if (background) throw err;
     });
+    if (epoch !== this.epoch || request !== this.latestPull || this.storageError) return false;
     if (this.auth === 'yes') {
       this.lastRefresh = Date.now();
       try { localStorage.setItem('anotado:last-refresh', String(this.lastRefresh)); } catch { /* private mode */ }
@@ -572,15 +712,17 @@ class NoteStore {
 
   /** WorkManager receives changes only. Do not start SSE, renew a session or send the outbox. */
   async backgroundPull(cold: boolean): Promise<'ok' | 'retry' | 'logout'> {
+    const cached = hadAuth();
+    if (cached === undefined) return 'retry';
     if (cold) {
-      if (!hadAuth()) return 'logout';
+      if (!cached) return 'logout';
       await this.loadLocal();
       this.auth = 'yes';
     }
-    if (this.auth === 'unknown') return 'retry';
-    if (this.auth !== 'yes' || !hadAuth()) return 'logout';
-    if (!(await this.pull(true))) return hadAuth() ? 'retry' : 'logout';
-    if (!settingsPending()) {
+    if (this.auth === 'unknown' || this.readFailed || this.storageError) return 'retry';
+    if (this.auth !== 'yes' || !cached) return 'logout';
+    if (!(await this.pull(true))) return hadAuth() === false ? 'logout' : 'retry';
+    if (!this.settingsDirty && !settingsPending()) {
       const before = this.settings;
       try {
         const settings = await api<Settings>('/api/settings', {
@@ -595,7 +737,8 @@ class NoteStore {
         // Notes have already been committed. Retry settings on the next pass.
       }
     }
-    return hadAuth() ? 'ok' : 'logout';
+    const current = hadAuth();
+    return current === undefined ? 'retry' : current ? 'ok' : 'logout';
   }
 
   private applyRemote(note: Note, force = false) {
@@ -605,39 +748,43 @@ class NoteStore {
     if (!force && local && local.updated_at > note.updated_at) return;
     note.synced = note.updated_at;
     this.notes[note.id] = note;
-    this.liveChanges.set(note.id, ++this.liveSeq);
-    set(note.id, note, notesDb).catch(() => {});
+    this.changed(note.id);
+    set(note.id, note, notesDb).catch(() => { this.storageError = true; });
   }
 
   private markSynced(id: string, updatedAt: number) {
     const note = this.notes[id];
     if (!note || (note.synced ?? 0) >= updatedAt) return;
     note.synced = updatedAt;
-    if (!this.dirty.has(id)) set(id, snapshot(note), notesDb).catch(() => {});
+    if (!this.dirty.has(id)) set(id, snapshot(note), notesDb).catch(() => { this.storageError = true; });
   }
 
   private connectEvents() {
     if (this.events) return;
     const source = new EventSource('/api/events');
     this.events = source;
+    const epoch = this.epoch;
     source.addEventListener('ready', () => {
+      if (epoch !== this.epoch) return;
       // (Re)connected: catch up on anything missed while disconnected.
       this.online = true;
       this.stopRetry();
       this.sync();
     });
     source.addEventListener('change', (e) => {
+      if (epoch !== this.epoch) return;
       const event = JSON.parse((e as MessageEvent).data);
       if (event.type === 'upsert') this.applyRemote(event.note);
       else if (event.type === 'delete' && !this.hasPending(event.id)) {
-        this.liveChanges.set(event.id, ++this.liveSeq);
+        this.changed(event.id);
         delete this.notes[event.id];
-        del(event.id, notesDb).catch(() => {});
+        del(event.id, notesDb).catch(() => { this.storageError = true; });
       } else if (event.type === 'reload') this.pull();
       else if (event.type === 'settings') this.applySettings(event.settings);
       else if (event.type === 'reminder') this.onreminder?.(event.id);
     });
     source.addEventListener('error', () => {
+      if (epoch !== this.epoch) return;
       if (source.readyState === EventSource.CLOSED) {
         // The browser gave up (e.g. 401 or server down). If the session was revoked, show the
         // login screen now; otherwise retry later (never reconnect at once, to avoid a loop).
@@ -645,6 +792,7 @@ class NoteStore {
         this.online = false;
         api<{ authenticated: boolean }>('/api/session')
           .then(({ authenticated }) => {
+            if (epoch !== this.epoch) return;
             if (!authenticated) this.setAuth(false);
             else this.startRetry();
           })
@@ -655,10 +803,12 @@ class NoteStore {
 
   private startRetry() {
     if (this.retryTimer) return;
+    const epoch = this.epoch;
     this.retryTimer = setInterval(async () => {
-      if (this.auth === 'no') return this.stopRetry();
+      if (this.auth === 'no' || epoch !== this.epoch) return this.stopRetry();
       try {
         const { authenticated } = await api<{ authenticated: boolean }>('/api/session');
+        if (epoch !== this.epoch) return;
         this.stopRetry();
         this.online = true;
         this.setAuth(authenticated);

@@ -69,6 +69,11 @@ object Reminders {
         return dispatch(c, next)
     }
 
+    fun scheduled(c: Context, id: String, at: Long): Boolean {
+        val entry = JSONObject(prefs(c).getString(KEY, "{}")!!).optJSONObject(id) ?: return false
+        return at > System.currentTimeMillis() && entry.optLong("at") == at && !entry.optBoolean("sent")
+    }
+
     fun restore(c: Context) = dispatch(c, JSONObject(prefs(c).getString(KEY, "{}")!!))
 
     private fun dispatch(c: Context, notes: JSONObject): Boolean {

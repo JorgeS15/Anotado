@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { download } from './lib/export';
   import { reminderAgenda, device, embedded } from './lib/android';
   import { locale, t, tn } from './lib/i18n';
   import { onMount } from 'svelte';
@@ -93,6 +94,7 @@
       return;
     }
     if (!previousAgenda) device('login');
+    if (store.storageError) return;
     const schedule = reminderAgenda(store.notes);
     if (schedule !== previousAgenda) {
       previousAgenda = schedule;
@@ -500,12 +502,7 @@
 
   function exportBackup() {
     const data = { app: 'anotado', version: 1, exported_at: Date.now(), notes: all.map((n) => $state.snapshot(n)) };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `anotado-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    download(`anotado-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2), 'application/json');
   }
 
   async function importBackup(e: Event) {
@@ -523,7 +520,8 @@
   }
 
   function logout() {
-    if (store.pending && !confirm(t('Há alterações por sincronizar que se vão perder. Terminar sessão mesmo assim?')))
+    store.persistNow();
+    if ((store.pending || store.settingsDirty || store.storageError) && !confirm(t('Há alterações por sincronizar que se vão perder. Terminar sessão mesmo assim?')))
       return;
     store.logout();
   }
@@ -531,7 +529,12 @@
 
 <svelte:window {onpopstate} {onkeydown} />
 
-{#if !store.loaded || store.auth === 'unknown'}
+{#if store.readFailed}
+  <main role="alert">
+    <p>{t('Não foi possível ler as notas locais. Liberta espaço e tenta novamente.')}</p>
+    <button class="btn" onclick={() => location.reload()}>{t('Tentar novamente')}</button>
+  </main>
+{:else if !store.loaded || store.auth === 'unknown'}
   <div class="splash"></div>
 {:else if store.auth === 'no'}
   <Login />
@@ -554,10 +557,10 @@
       <input type="search" placeholder={t('Pesquisar')} bind:value={query} bind:this={searchEl} />
     </label>
 
-    <button class="icon-btn status" class:warn={rejectedCount > 0}
+    <button class="icon-btn status" class:warn={rejectedCount > 0 || store.settingsError || store.storageError}
       class:syncing={store.online && !rejectedCount && store.pending > 0}
       aria-label={t('Sincronização')} title={t('Sincronização')} onclick={() => (sheet = 'sync')}>
-      <Icon name={!store.online ? 'cloudOff' : rejectedCount ? 'warning' : store.pending ? 'sync' : 'cloud'} size={21} />
+      <Icon name={!store.online ? 'cloudOff' : rejectedCount || store.settingsError || store.storageError ? 'warning' : store.pending || store.settingsDirty ? 'sync' : 'cloud'} size={21} />
       {#if rejectedCount || store.pending}<small>{rejectedCount || store.pending}</small>{/if}
     </button>
 
@@ -611,6 +614,12 @@
   </header>
   {/if}
 
+  {#if store.storageError}
+    <div class="update-bar" role="alert">
+      {t('Falha ao guardar no dispositivo. Mantém a app aberta e liberta espaço.')}
+      <button onclick={() => store.refreshNow()}>{t('Tentar novamente')}</button>
+    </div>
+  {/if}
   {#if pwa.needRefresh}
     <div class="update-bar" role="status">
       <Icon name="update" size={18} />

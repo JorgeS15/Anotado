@@ -10,7 +10,7 @@
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
-    if (!password || busy) return;
+    if (!password || busy || store.revoking) return;
     busy = true;
     error = (await store.login(password, store.codeRequired ? code : undefined)) ?? '';
     busy = false;
@@ -22,7 +22,7 @@
   const canUsePasskey = passkeysSupported();
 
   async function passkey() {
-    if (busy) return;
+    if (busy || store.revoking) return;
     busy = true;
     error = (await store.loginWithPasskey()) ?? '';
     busy = false;
@@ -33,6 +33,10 @@
   <form onsubmit={submit}>
     <img src="/favicon.svg" alt="" width="72" height="72" />
     <h1>Anotado</h1>
+    {#if store.logoutPending}
+      <p role="status">{t('Sessão encerrada neste dispositivo. Falta confirmar a saída no servidor.')}</p>
+      <button type="button" disabled={store.revoking} onclick={() => store.revoke()}>{t('Tentar novamente')}</button>
+    {/if}
     <label class="sr-only" for="password">Password</label>
     <!-- svelte-ignore a11y_autofocus -->
     <input
@@ -53,9 +57,9 @@
         bind:value={code} />
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
-    <button class="btn" type="submit" disabled={busy}>{busy ? t('A entrar…') : t('Entrar')}</button>
+    <button class="btn" type="submit" disabled={busy || store.revoking}>{busy ? t('A entrar…') : t('Entrar')}</button>
     {#if canUsePasskey && store.passkeysAvailable}
-      <button class="btn ghost passkey" type="button" disabled={busy} onclick={passkey}>{t('Entrar com passkey')}</button>
+      <button class="btn ghost passkey" type="button" disabled={busy || store.revoking} onclick={passkey}>{t('Entrar com passkey')}</button>
     {/if}
   </form>
 </main>

@@ -34,4 +34,7 @@
     <string name="sync_on">Background sync · on (15 min)</string>
     <string name="sync_off">Background sync · off</string>
     <string name="sync_last">Background sync · last check %1$s</string>
+    <string name="document_error">Could not open or save the document.</string>
+    <string name="recovered">Anotado reopened. Check the latest edits.</string>
+    <string name="document_saved">Document saved.</string>
 </resources>

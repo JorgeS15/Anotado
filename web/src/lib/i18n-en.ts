@@ -1,5 +1,14 @@
 /** English texts, by their Portuguese original (see i18n.ts). */
 export const en: Record<string, string> = {
+  "Tentar novamente": "Try again",
+  "Sessão encerrada neste dispositivo. Falta confirmar a saída no servidor.": "Signed out locally. Server sign-out is still pending.",
+  "O servidor recusou a eliminação.": "The server refused deletion.",
+  "Não foi possível ler as notas locais. Liberta espaço e tenta novamente.": "Cannot read local notes. Free some space and try again.",
+  "Falha ao guardar no dispositivo. Mantém a app aberta e liberta espaço.": "Local save failed. Keep the app open and free some space.",
+  "Definições por sincronizar": "Settings awaiting sync",
+  "Escolhe uma data e hora futuras.": "Choose a future date and time.",
+  "Lembrete guardado. Verifica as notificações nas definições Android.": "Reminder saved. Check notifications in Android settings.",
+  "Não foi possível confirmar o alarme.": "Could not confirm the alarm.",
   "Sincronização": "Sync",
   "Sincronizar agora": "Sync now",
   "Sem ligação": "Offline",
