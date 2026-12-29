@@ -14,6 +14,10 @@ import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import org.json.JSONArray
 import org.json.JSONException
@@ -35,6 +39,7 @@ class SetupActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureSystemBars()
         lock = AppLock(this) { deliverReminder() }
         device = DeviceSettings(this, lock)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -44,6 +49,28 @@ class SetupActivity : FragmentActivity() {
         }
         startContent()
         lock.shield()
+    }
+
+    /** Size the entire content area, including native screens and the WebView viewport. */
+    private fun configureSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val content = findViewById<View>(android.R.id.content)
+        content.setBackgroundColor(getColor(R.color.background))
+        WindowCompat.getInsetsController(window, content).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(content) { view, insets ->
+            // Use the union, not the sum: the keyboard covers the navigation bar.
+            val safe = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+            )
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            // Children already occupy only the usable area. Avoid a second inset in WebView.
+            WindowInsetsCompat.CONSUMED
+        }
+        ViewCompat.requestApplyInsets(content)
     }
 
     private fun startContent() {
