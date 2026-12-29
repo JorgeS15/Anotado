@@ -18,6 +18,7 @@ interface NoteRow {
   deleted_at: number | null;
   created_at: number;
   updated_at: number;
+  details: string | null;
   reminder_at: number | null;
 }
 
@@ -61,6 +62,7 @@ function fromRow(row: NoteRow): Note {
     deleted_at: row.deleted_at,
     created_at: row.created_at,
     updated_at: row.updated_at,
+    ...(row.details && { details: JSON.parse(row.details) }),
     reminder_at: row.reminder_at ?? null,
   };
 }
@@ -75,6 +77,7 @@ export function sameContent(a: Note, b: Note): boolean {
     a.type === b.type &&
     a.title === b.title &&
     a.content === b.content &&
+    JSON.stringify(a.details) === JSON.stringify(b.details) &&
     JSON.stringify(a.items) === JSON.stringify(b.items)
   );
 }
@@ -114,6 +117,7 @@ export class Store implements SessionStore, PasskeyStore {
       CREATE INDEX IF NOT EXISTS note_versions_note ON note_versions (note_id, saved_at);
     `);
     const columns = this.db.prepare('PRAGMA table_info(notes)').all() as { name: string }[];
+    if (!columns.some((c) => c.name === 'details')) this.db.exec('ALTER TABLE notes ADD COLUMN details TEXT');
     if (!columns.some((c) => c.name === 'last_client')) {
       this.db.exec('ALTER TABLE notes ADD COLUMN last_client TEXT');
     }
@@ -167,13 +171,13 @@ export class Store implements SessionStore, PasskeyStore {
   private write(note: Note, client: string | null) {
     this.db
       .prepare(
-        `INSERT INTO notes (id, type, title, content, items, color, pinned, archived, deleted_at, created_at, updated_at, last_client, reminder_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO notes (id, type, title, content, items, color, pinned, archived, deleted_at, created_at, updated_at, last_client, reminder_at, details)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            type = excluded.type, title = excluded.title, content = excluded.content, items = excluded.items,
            color = excluded.color, pinned = excluded.pinned, archived = excluded.archived,
            deleted_at = excluded.deleted_at, created_at = excluded.created_at, updated_at = excluded.updated_at,
-           last_client = excluded.last_client, reminder_at = excluded.reminder_at`,
+           last_client = excluded.last_client, reminder_at = excluded.reminder_at, details = excluded.details`,
       )
       .run(
         note.id,
@@ -189,6 +193,7 @@ export class Store implements SessionStore, PasskeyStore {
         note.updated_at,
         client,
         note.reminder_at ?? null,
+        note.details ? JSON.stringify(note.details) : null,
       );
   }
 

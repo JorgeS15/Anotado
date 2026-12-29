@@ -63,6 +63,10 @@
             <div class="detail">
               {#if version.note.title}<h3>{version.note.title}</h3>{/if}
               <pre>{body(version.note)}</pre>
+              {#if version.note.details}
+                <p>{version.note.details.folder} {version.note.details.tags.map(v => '#' + v).join(' ')}</p>
+                {#each version.note.details.files as file}<p>{file.name}</p>{/each}
+              {/if}
               <button class="btn" disabled={busy} onclick={() => restore(version)}>
                 <Icon name="restore" size={18} /> {t('Restaurar esta versão')}
               </button>

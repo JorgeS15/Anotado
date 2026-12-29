@@ -139,3 +139,17 @@ test('cookies from before 1.3 still work and are swapped for a recorded session'
   assert.match(swapped, /^s\./);
   assert.equal(store.listSessions()[0].user_agent, 'Telemóvel');
 });
+
+test('legacy updates preserve attachments and history restores removed files', async () => {
+  const { json, call, login, store } = setup();
+  await login();
+  const details = { folder: 'Work', tags: ['red'], tint: '', files: [{ name: 'a.txt', type: 'text/plain', data: 'YWJj' }] };
+  await json('/api/notes/n1', 'PUT', makeNote({ details }));
+  await json('/api/notes/n1', 'PUT', makeNote({ updated_at: 2000 }));
+  assert.deepEqual(store.get('n1')?.details, details);
+  await json('/api/notes/n1', 'PUT', makeNote({ details: { ...details, files: [] }, updated_at: 3000 }));
+  assert.deepEqual(store.get('n1')?.details?.files, []);
+  const version = store.versions('n1')[0];
+  await call('/api/notes/n1/versions/' + version.id + '/restore', { method: 'POST' });
+  assert.deepEqual(store.get('n1')?.details, details);
+});

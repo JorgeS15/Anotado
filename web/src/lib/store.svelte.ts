@@ -53,6 +53,8 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { 'X-Client-Id': clientId };
   if (typeof init?.body === 'string') headers['Content-Type'] = 'application/json';
   const res = await fetch(path, {
+    ...(import.meta.env.MODE === 'embedded' && init?.method && /^(\/api\/notes\/|\/api\/settings$)/.test(path)
+      ? { redirect: 'error' as const, signal: AbortSignal.timeout(25000) } : {}),
     ...init,
     ...(import.meta.env.MODE === 'embedded' && path === '/api/session'
       ? { signal: AbortSignal.timeout(5000) } : {}),
@@ -537,6 +539,7 @@ class NoteStore {
   }
 
   /** Sends local settings changes, or fetches the server's when there are none. */
+  private supportsDetails?: boolean;
   private async syncSettings() {
     if (this.auth !== 'yes') return;
     if (this.sendingSettings || (settingsPending() && !this.settingsDirty)) return;
@@ -546,14 +549,21 @@ class NoteStore {
     try {
       const pending = this.settingsDirty;
       const sent = pending ? $state.snapshot(this.settings) : undefined;
-      const result = await api<Settings>('/api/settings', pending ? { method: 'PUT', body: JSON.stringify(sent) } : undefined);
+      const result = await api<Settings>('/api/settings', {
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000),
+        ...(pending && { method: 'PUT', body: JSON.stringify(sent) }),
+      });
+      if (!result?.color_names) throw new Error('Invalid settings');
       if (epoch !== this.epoch || revision !== this.settingsRevision) return;
       this.settingsError = false;
       this.settingsDirty = false;
       this.settings = result;
       if (!storeSettings(result, false)) this.storageError = true;
     } catch (err) {
-      if (epoch === this.epoch) this.settingsError = true;
+      if (epoch === this.epoch) {
+        this.settingsError = true;
+        if (err instanceof HttpError && err.status === 401) this.setAuth(false);
+      }
     } finally {
       this.sendingSettings = false;
       if (epoch === this.epoch && this.settingsDirty && revision !== this.settingsRevision) void this.syncSettings();
@@ -568,7 +578,7 @@ class NoteStore {
   }
 
   /** Pushes the outbox to the server, in order. Safe to call any time. */
-  flush(): Promise<void> {
+  flush(cold = false): Promise<void> {
     if (this.auth !== 'yes') return Promise.resolve();
     if (this.flushing) {
       this.flushAgain = true;
@@ -588,6 +598,13 @@ class NoteStore {
           let keep = false;
           try {
             if (entry.kind === 'put') {
+              if (entry.note.details && !this.supportsDetails) {
+                if (this.supportsDetails === undefined && !await this.pull(true)) return;
+                if (!this.supportsDetails) {
+                  this.rejected[id] = t('Atualiza o servidor para a v1.6.0 para sincronizar esta nota.');
+                  continue;
+                }
+              }
               // Send the latest known server version, which may be newer than when the edit was queued.
               const synced = this.notes[id]?.synced ?? entry.note.synced;
               const res = await api<{ note: Note; applied: boolean; conflict?: Note }>(
@@ -595,13 +612,13 @@ class NoteStore {
                 { method: 'PUT', body: JSON.stringify({ ...entry.note, synced }) },
               );
               if (epoch !== this.epoch) return;
-              if (res.conflict) this.applyRemote(res.conflict, true);
+              if (res.conflict) await this.applyRemote(res.conflict, true);
               delete this.rejected[id];
               if (res.applied) {
-                this.markSynced(id, res.note.updated_at);
+                await this.markSynced(id, res.note.updated_at);
               } else if ((this.versions.get(id) ?? 0) === version && !this.dirty.has(id)) {
                 // The server has a newer version from another device.
-                this.applyRemote(res.note, true);
+                await this.applyRemote(res.note, true);
               }
             } else {
               await api(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -629,11 +646,11 @@ class NoteStore {
               }
             } else {
               this.online = false;
-              this.startRetry();
+              if (!cold) this.startRetry();
               return;
             }
           }
-          if (!keep && (this.versions.get(id) ?? 0) === version) {
+          if (!keep && !this.storageError && epoch === this.epoch && (this.versions.get(id) ?? 0) === version) {
             if (await acknowledge(id, entry) && (this.versions.get(id) ?? 0) === version) {
               this.outboxIds.delete(id);
               delete this.rejected[id];
@@ -659,12 +676,14 @@ class NoteStore {
     let serverNotes: Note[];
     this.pulls++;
     try {
-      serverNotes = (await api<{ notes: Note[] }>('/api/notes', background ? {
+      const response = await api<{ notes: Note[]; noteDetails?: boolean }>('/api/notes', background ? {
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000),
-      } : undefined)).notes;
+      } : undefined);
+      serverNotes = response.notes;
       if (!Array.isArray(serverNotes) || serverNotes.some((n) => !n || typeof n.id !== 'string'
           || !Number.isFinite(n.updated_at) || typeof n.title !== 'string')) throw new Error('Invalid notes');
       if (request !== this.latestPull || epoch !== this.epoch) return false;
+      this.supportsDetails = response.noteDetails === true;
       if (background && (this.auth !== 'yes' || !hadAuth())) return false;
       this.online = true;
     } catch (err) {
@@ -710,35 +729,25 @@ class NoteStore {
     return true;
   }
 
-  /** WorkManager receives changes only. Do not start SSE, renew a session or send the outbox. */
-  async backgroundPull(cold: boolean): Promise<'ok' | 'retry' | 'logout'> {
+  /** Confirm the cookie with a read before sending queued edits. No SSE or session renewal. */
+  async backgroundPull(cold: boolean): Promise<'ok' | 'partial' | 'retry' | 'logout'> {
     const cached = hadAuth();
     if (cached === undefined) return 'retry';
     if (cold) {
       if (!cached) return 'logout';
+      this.settings = loadSettings();
+      this.settingsDirty = settingsPending();
       await this.loadLocal();
       this.auth = 'yes';
     }
     if (this.auth === 'unknown' || this.readFailed || this.storageError) return 'retry';
     if (this.auth !== 'yes' || !cached) return 'logout';
     if (!(await this.pull(true))) return hadAuth() === false ? 'logout' : 'retry';
-    if (!this.settingsDirty && !settingsPending()) {
-      const before = this.settings;
-      try {
-        const settings = await api<Settings>('/api/settings', {
-          cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15000),
-        });
-        if (this.auth === 'yes' && before === this.settings && settings?.color_names) this.applySettings(settings);
-      } catch (err) {
-        if (err instanceof HttpError && err.status === 401) {
-          this.setAuth(false);
-          return 'logout';
-        }
-        // Notes have already been committed. Retry settings on the next pass.
-      }
-    }
-    const current = hadAuth();
-    return current === undefined ? 'retry' : current ? 'ok' : 'logout';
+    if (!cold) this.persistNow();
+    await this.flush(cold);
+    if (this.auth === 'yes' && this.online) await this.syncSettings();
+    if (!hadAuth() || this.auth !== 'yes') return hadAuth() === false ? 'logout' : 'retry';
+    return this.pending || this.settingsDirty || this.settingsError || this.storageError || !this.online ? 'partial' : 'ok';
   }
 
   private applyRemote(note: Note, force = false) {
@@ -749,14 +758,14 @@ class NoteStore {
     note.synced = note.updated_at;
     this.notes[note.id] = note;
     this.changed(note.id);
-    set(note.id, note, notesDb).catch(() => { this.storageError = true; });
+    return set(note.id, note, notesDb).catch(() => { this.storageError = true; });
   }
 
   private markSynced(id: string, updatedAt: number) {
     const note = this.notes[id];
     if (!note || (note.synced ?? 0) >= updatedAt) return;
     note.synced = updatedAt;
-    if (!this.dirty.has(id)) set(id, snapshot(note), notesDb).catch(() => { this.storageError = true; });
+    if (!this.dirty.has(id)) return set(id, snapshot(note), notesDb).catch(() => { this.storageError = true; });
   }
 
   private connectEvents() {
@@ -885,14 +894,38 @@ class NoteStore {
     }
     const notes = Array.isArray(data) ? data : (data as { notes?: unknown })?.notes;
     if (!Array.isArray(notes)) return t('O ficheiro não parece ser um backup do Anotado.');
+    let imported = 0;
     try {
-      const res = await api<{ imported: number; total: number }>('/api/import', {
-        method: 'POST',
-        body: JSON.stringify({ notes }),
-      });
+      if (notes.some(note => note?.details) && !this.supportsDetails) {
+        if (!await this.pull()) throw new Error('Offline');
+        if (!this.supportsDetails) return t('Atualiza o servidor para a v1.6.0 para sincronizar esta nota.');
+      }
+      // Leave space below the 20 MiB request limit. Each batch is atomic on the server.
+      let batch: string[] = [];
+      let size = 0;
+      const send = async () => {
+        const res = await api<{ imported: number }>('/api/import', {
+          method: 'POST', body: '{"notes":[' + batch.join(',') + ']}',
+        });
+        imported += res.imported;
+        batch = [];
+        size = 0;
+      };
+      for (const note of notes) {
+        const json = JSON.stringify(note);
+        const bytes = new Blob([json]).size + 1;
+        if (batch.length && size + bytes > 19 * 1024 * 1024) await send();
+        batch.push(json);
+        size += bytes;
+      }
+      if (batch.length) await send();
       await this.pull();
-      return t('{imported} de {total} notas importadas.', { imported: res.imported, total: res.total });
+      return t('{imported} de {total} notas importadas.', { imported, total: notes.length });
     } catch (err) {
+      if (imported) {
+        await this.pull();
+        return t('{imported} de {total} notas importadas.', { imported, total: notes.length });
+      }
       if (err instanceof HttpError && err.status === 400) return t('O backup contém dados inválidos.');
       return t('Não foi possível importar (sem ligação?).');
     }

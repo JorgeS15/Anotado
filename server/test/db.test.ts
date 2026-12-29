@@ -109,3 +109,18 @@ test('checklist sub-items keep their indent, other values are dropped', () => {
     [undefined, 1, undefined],
   );
 });
+
+test('details round-trip, conflict copy and validation', () => {
+  const store = new Store(':memory:');
+  const file = { name: 'memo.txt', type: 'text/plain', data: 'YWJj' };
+  const details = { folder: 'Work', tags: ['red'], tint: '#aa7722', files: [file] };
+  const note = validateNote(makeNote({ details, updated_at: 1000 }));
+  store.upsert(note, { client: 'a' });
+  assert.deepEqual(store.all()[0].details, details);
+  const edit = { ...note, updated_at: 2000, details: { ...details, files: [] } };
+  const result = store.upsert(edit, { client: 'b', base: 500 });
+  assert.deepEqual(result.conflict?.details, details);
+  for (const bad of [{type:'text/html'}, {name:'../a'}, {data:'!'}, {data:'AAAA'.repeat(1400000)}]) {
+    assert.throws(() => validateNote({ ...note, details: { ...details, files: [{ ...file, ...bad }] } }));
+  }
+});

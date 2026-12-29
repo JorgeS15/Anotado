@@ -62,9 +62,16 @@ class NotesView(context: Context, server: String) : WebView(context) {
                 val url = request.url
                 if (url.scheme != "https" || url.encodedAuthority != origin) return blocked()
                 val path = url.encodedPath ?: return blocked()
-                if (host == null && request.method != "GET") return blocked()
                 if (!request.isForMainFrame && path.startsWith("/api/")) {
-                    if (host == null && path != "/api/notes" && path != "/api/settings") return blocked()
+                    if (host == null) {
+                        val allowed = when (request.method) {
+                            "GET" -> path == "/api/notes" || path == "/api/settings"
+                            "PUT", "DELETE" -> (path == "/api/settings" && request.method == "PUT") ||
+                                Regex("/api/notes/[A-Za-z0-9_-]{1,64}").matches(path)
+                            else -> false
+                        }
+                        if (!allowed) return blocked()
+                    }
                     return null
                 }
                 if (request.method != "GET") return blocked()

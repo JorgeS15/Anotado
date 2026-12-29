@@ -28,13 +28,13 @@ if (embedded) {
     const prefix = 'pull:' + token + ':';
     try {
       const status = await store.backgroundPull(workerPage);
-      device(prefix + (status === 'ok' ? reminderAgenda(store.notes) : status));
+      device(prefix + (status === 'partial' ? 'partial:' + reminderAgenda(store.notes) : status === 'ok' ? reminderAgenda(store.notes) : status));
     } catch {
       device(prefix + 'retry');
     }
   };
 }
 
-// A background page only reads the local database and the authenticated API.
+// The worker synchronizes the local database without mounting the editor.
 if (workerPage) device('ready');
 else mount(App, { target: document.getElementById('app')! });

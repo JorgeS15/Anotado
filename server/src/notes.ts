@@ -21,7 +21,21 @@ export interface ChecklistItem {
   indent?: 1;
 }
 
+export interface Attachment {
+  name: string;
+  type: string;
+  data: string;
+}
+
+export interface Details {
+  folder: string;
+  tags: string[];
+  files: Attachment[];
+  tint: string;
+}
+
 export interface Note {
+  details?: Details;
   id: string;
   type: NoteType;
   title: string;
@@ -62,6 +76,34 @@ export function validateId(id: unknown): string {
   return id;
 }
 
+const fileTypes = new Set('image/png image/jpeg image/webp image/gif application/pdf text/plain text/csv application/vnd.openxmlformats-officedocument.wordprocessingml.document application/vnd.openxmlformats-officedocument.spreadsheetml.sheet application/vnd.openxmlformats-officedocument.presentationml.presentation application/vnd.oasis.opendocument.text application/vnd.oasis.opendocument.spreadsheet'.split(' '));
+
+function validateDetails(value: unknown): Details {
+  if (!value || typeof value !== 'object') throw new ValidationError('invalid details');
+  const { folder, tags, files, tint } = value as Record<string, unknown>;
+  if (!Array.isArray(tags) || tags.length > 20 || !Array.isArray(files) || files.length > 10)
+    throw new ValidationError('invalid tags or files');
+  const color = str(tint, 'tint', 7);
+  if (color && !/^#[0-9a-f]{6}$/i.test(color)) throw new ValidationError('invalid tint');
+  let remaining = 4 * 1024 * 1024;
+  return {
+    folder: str(folder, 'folder', 80).trim(),
+    tags: [...new Set(tags.map((tag) => str(tag, 'tag', 40).trim()).filter(Boolean))],
+    tint: color,
+    files: files.map((file) => {
+      const name = str(file?.name, 'filename', 180).trim();
+      const type = str(file?.type, 'mime', 120);
+      const data = str(file?.data, 'data', Math.ceil(remaining / 3) * 4);
+      if (!name || /[\\/\x00-\x1f]/.test(name) || !fileTypes.has(type) || !data)
+        throw new ValidationError('invalid attachment');
+      const bytes = Buffer.from(data, 'base64');
+      remaining -= bytes.length;
+      if (remaining < 0 || bytes.toString('base64') !== data) throw new ValidationError('invalid attachment data');
+      return { name, type, data };
+    }),
+  };
+}
+
 export function validateNote(input: unknown): Note {
   if (!input || typeof input !== 'object') throw new ValidationError('note must be an object');
   const n = input as Record<string, unknown>;
@@ -86,6 +128,7 @@ export function validateNote(input: unknown): Note {
   const updated_at = time(n.updated_at, 'updated_at');
   return {
     id: validateId(n.id),
+    ...(n.details !== undefined && { details: validateDetails(n.details) }),
     type,
     title: str(n.title, 'title', 1_000),
     content: str(n.content, 'content', MAX_TEXT),

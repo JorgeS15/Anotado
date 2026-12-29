@@ -1,4 +1,18 @@
 <script lang="ts">
+  import { readPref, writePref } from '../lib/util';
+  let face = $state(readPref('face', ['system','serif','monospace'] as const, 'system'));
+  let spacing = $state(readPref('spacing', ['1.3','1.55','1.9'] as const, '1.55'));
+  let accent = $state(readPref('accent', ['auto','#217561','#395cba','#984468'] as const, 'auto'));
+  $effect(() => {
+    const root = document.documentElement.style;
+    root.setProperty('--reading-font', face === 'system' ? 'var(--font)' : face);
+    root.setProperty('--spacing', spacing);
+    root.setProperty('--accent', accent === 'auto' ? '' : accent);
+    root.setProperty('--accent-text', accent === 'auto' ? '' : 'white');
+    writePref('face', face);
+    writePref('spacing', spacing);
+    writePref('accent', accent);
+  });
   import { device, embedded } from '../lib/android';
   import { langPref, setLangPref, t, type LangPref } from '../lib/i18n';
   import { pwa } from '../lib/pwa.svelte';
@@ -100,6 +114,30 @@
         <button role="radio" aria-checked={noteSize === size} onclick={() => (noteSize = size)}>{size}%</button>
       {/each}
     </div>
+    <details>
+      <summary>{t('Personalização avançada')}</summary>
+      <div class="label">{t('Tipo de letra')}</div>
+      <div class="segmented">
+        {#each (['system','serif','monospace'] as const) as f, i}
+          <button aria-pressed={face === f} style:font-family={f === 'system' ? 'inherit' : f}
+            onclick={() => face = f}>{[t('Sistema'),'Serif','Mono'][i]}</button>
+        {/each}
+      </div>
+      <div class="label">{t('Espaçamento')}</div>
+      <div class="segmented">
+        {#each (['1.3','1.55','1.9'] as const) as s}
+          <button aria-pressed={spacing === s} onclick={() => spacing = s}>{s}×</button>
+        {/each}
+      </div>
+      <div class="label">{t('Cor de destaque')}</div>
+      <div class="segmented">
+        {#each (['auto','#217561','#395cba','#984468'] as const) as a}
+          <button aria-label={a} aria-pressed={accent === a} onclick={() => accent = a}>
+            <span style:color={a === 'auto' ? '#c9961a' : a}>●</span>
+          </button>
+        {/each}
+      </div>
+    </details>
     <div class="label">{t('Língua')}</div>
     <div class="segmented" role="radiogroup" aria-label={t('Língua')}>
       {#each LANGS as l (l.value)}
@@ -138,6 +176,9 @@
 </Popover>
 
 <style>
+  summary { cursor:pointer; padding:12px 4px }
+  details button[aria-pressed=true] { background:var(--surface); box-shadow:inset 0 0 0 2px var(--accent) }
+  details span { font-size:1.35rem }
   @media (max-width: 520px) {
     .menu-btn + :global(.panel) {
       position: fixed;

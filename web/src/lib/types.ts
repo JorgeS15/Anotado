@@ -24,7 +24,21 @@ export interface ChecklistItem {
   indent?: 1;
 }
 
+export interface Attachment {
+  name: string;
+  type: string;
+  data: string;
+}
+
+export interface Details {
+  folder: string;
+  tags: string[];
+  files: Attachment[];
+  tint: string;
+}
+
 export interface Note {
+  details?: Details;
   id: string;
   type: NoteType;
   title: string;
