@@ -2,43 +2,39 @@
 
 *[English](README.en.md)*
 
-Notas simples e coloridas, ao estilo do ColorNote, para usar no PC e no telemóvel (PWA).
+O Anotado é uma aplicação de notas e listas para um utilizador, alojada no teu próprio servidor Docker.
+Podes editar notas offline na **app Android** ou na **aplicação web (PWA)** e sincronizá-las entre dispositivos.
+
+**[Descarregar o APK oficial v1.6.1](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk)** · [Notas da versão](https://github.com/JorgeS15/Anotado/releases/tag/v1.6.1)
+
+[Instalar o servidor](#instalação-docker) · [Configurar o Android](#app-android) · [Instalar a PWA](#aplicação-web-pwa) · [Atualizar](#atualizar-para-a-v161) · [Resolver problemas de sincronização](#sincronização-e-recuperação)
 
 <p align="center">
   <img src="docs/screenshot-desktop.png" alt="O Anotado no PC: notas coloridas em grelha, com checklists e notas de texto" width="640">
   <img src="docs/screenshot-mobile-note.png" alt="Uma checklist aberta no telemóvel" width="180">
 </p>
 
-- Notas de **texto** e **checklist**
-- **9 cores** que servem de categorias, com filtro por cor e **nomes para as cores** (ex.: verde = "Compras")
-- Checklists com sub-itens, "Desmarcar tudo", "Apagar concluídos" e concluídos recolhíveis
-- **Lembretes** com notificação no telemóvel e no PC, mesmo com a app fechada
-- **Modelos** de notas (ex.: lista de compras base)
-- Fixar, arquivar e lixo (as notas no lixo são apagadas ao fim de 30 dias, configurável)
-- Pesquisa (ignora acentos), vista em grelha ou em lista, ordenação, tamanho da letra
-- Guarda automaticamente
-- **Funciona offline**: as notas ficam guardadas no dispositivo e as alterações são enviadas quando a ligação voltar
-- Sincronização em tempo real entre dispositivos
-- **Nada se perde**: se a mesma nota for editada em dois dispositivos ao mesmo tempo, a versão que perde fica guardada como "(conflito)"
-- **Histórico** de cada nota, com restauro de versões anteriores
-- **Backups diários automáticos** no servidor, que se podem descarregar e restaurar a partir da app;
-  também exportar e importar backup (JSON)
-- Exportar uma nota em Markdown ou imprimi-la
-- **Importar do ColorNote** (backup `.doc`/`.dat`)
-- Seleção múltipla (toque longo ou **Menu → Selecionar notas**) para mudar cor, fixar, arquivar ou apagar várias notas de uma vez
-- Partilhar e duplicar notas; partilhar de outras apps **para** o Anotado (Android)
-- Modo claro e escuro; interface em português e inglês (segue a língua do browser, ou escolhe no menu)
-- **Automações**: com um token de API, o Home Assistant, os Atalhos do iPhone ou o Tasker podem
-  criar notas e acrescentar itens a uma lista ([guia](docs/automacoes.md))
-- Avisa quando há uma versão nova
-- Um só utilizador, protegido por password ou **passkey** (impressão digital ou rosto), com a lista das sessões abertas
+## Funcionalidades
 
-O que vem a seguir está no [ROADMAP](ROADMAP.md).
+- **Notas e listas** com modelos, subitens, formatação, pré-visualização, histórico e gravação automática.
+- **Organização** por pastas, etiquetas e nove cores com nomes editáveis. Podes combinar filtros, fixar notas, arquivá-las e selecionar várias de uma vez.
+- **Anexos offline** com imagens e documentos, até 10 ficheiros e 4 MiB por nota.
+- **Pesquisa** global sem distinção de acentos e pesquisa dentro da nota. Vistas em grelha, lista e modo compacto.
+- **Android** com lembretes locais, bloqueio biométrico opcional e sincronização nos dois sentidos em segundo plano.
+- **Personalização** com temas claro e escuro, cor de destaque, letra, tamanho e espaçamento. Interface em português e inglês.
+- **Acesso** por palavra-passe ou passkey, com gestão de sessões. O lixo é esvaziado ao fim de 30 dias por omissão.
+- **Backups** diários no servidor, importação e exportação JSON, [importação do ColorNote](#importar-do-colornote), impressão e exportação de notas em Markdown.
+- **[Automações](docs/automacoes.md)** com Home Assistant, Atalhos do iPhone ou Tasker para criar notas e acrescentar itens a listas.
+
+Consulta o [histórico de versões](CHANGELOG.md) e os [planos de desenvolvimento](ROADMAP.md).
 
 ## Instalação (Docker)
 
-A imagem é publicada automaticamente em `ghcr.io/jorges15/anotado` a cada merge para `main`,
-para `amd64` e `arm64`.
+Se já tens um servidor Anotado, passa à [configuração do Android](#app-android) ou à [PWA](#aplicação-web-pwa).
+
+Para uma instalação nova em `amd64` ou `arm64`, guarda o exemplo abaixo como `docker-compose.yml`.
+Na mesma pasta, cria um ficheiro `.env` com a linha `ANOTADO_PASSWORD=` seguida da tua palavra-passe.
+O exemplo usa a porta local 4008 para o [Caddy](#caddy) no mesmo servidor.
 
 ```yaml
 # docker-compose.yml
@@ -48,18 +44,23 @@ services:
     container_name: anotado
     restart: unless-stopped
     environment:
-      ANOTADO_PASSWORD: muda-esta-password
+      ANOTADO_PASSWORD: "${ANOTADO_PASSWORD:?Define ANOTADO_PASSWORD no ficheiro .env}"
       TZ: Europe/Lisbon
     volumes:
       - ./data:/data
     ports:
-      - "4008:4008"
+      - "127.0.0.1:4008:4008"
 ```
 
 ```sh
 mkdir -p data && sudo chown 1000:1000 data   # o contentor corre como utilizador 1000
 docker compose up -d
+curl -fsS http://127.0.0.1:4008/api/health
 ```
+
+Para usares o [docker-compose.yml do repositório](docker-compose.yml), substitui a palavra-passe de exemplo e ajusta a publicação da porta como no exemplo acima. O servidor recusa a palavra-passe `muda-esta-password`.
+
+O último comando deve devolver `"ok":true` e a versão. Configura [HTTPS](#caddy) antes de ligares o telemóvel.
 
 ### Variáveis de ambiente
 
@@ -84,10 +85,7 @@ docker compose up -d
 | `LOG_LEVEL`        | não         | Detalhe dos logs (`docker logs anotado`): `error`, `warn`, `info` (por omissão: arranque, cada pedido à API, logins e erros) ou `debug` (também ficheiros estáticos e health checks). |
 | `TZ`               | não         | Fuso horário.                                                                |
 
-Os dados ficam em `/data/anotado.db` (SQLite). Todos os dias é escrito um backup em
-`/data/backups/anotado-AAAA-MM-DD.json` (os últimos 30 são mantidos). Em **Menu → Servidor e backups**
-vês a lista, descarregas um backup ou restauras as notas como estavam nesse dia (a versão atual de cada
-nota fica no histórico). Também podes copiar a pasta `data` ou usar **Menu → Exportar backup**.
+Os dados ficam em `/data/anotado.db` (SQLite). Por omissão, o servidor guarda os últimos 30 backups diários em `/data/backups/anotado-AAAA-MM-DD.json`. Consulta [Backups e restauro](#backups-e-restauro).
 
 #### Cópia dos backups para fora do servidor
 
@@ -122,29 +120,27 @@ nada sobre o teu servidor.
 | Tag                    | Quando é atualizada                              |
 | ---------------------- | ------------------------------------------------ |
 | `latest`               | A cada merge para `main`                         |
-| `1.1.0`, `1.1`, `1`    | Quando uma versão nova chega ao `main` (release automática) |
-| `sha-xxxxxxx`          | Cada commit                                      |
+| `1.6.1`, `1.6`, `1`    | Quando uma versão nova chega ao `main` (release automática) |
+| `sha-xxxxxxx`          | Cada imagem publicada pelo CI                    |
 
-Para fixar uma versão, usa por exemplo `ghcr.io/jorges15/anotado:1.1`. As alterações de cada versão
+Para fixar uma versão, usa por exemplo `ghcr.io/jorges15/anotado:1.6.1`. As alterações de cada versão
 estão no [CHANGELOG](CHANGELOG.md).
 
 ### Caddy
 
 ```caddyfile
 notas.teudominio.pt {
-    reverse_proxy anotado:4008
+    reverse_proxy 127.0.0.1:4008
 }
 ```
 
-Se o Caddy não estiver na mesma rede Docker, usa `reverse_proxy localhost:4008`.
-O HTTPS é necessário para instalar a PWA e para a app funcionar offline.
-Não exponhas a porta 4008 diretamente à internet; usa sempre o Caddy à frente. Se mesmo assim o
-fizeres, define `TRUST_PROXY=false`, para o limite de tentativas de login não confiar no cabeçalho
-`X-Forwarded-For`, que nesse caso qualquer um pode inventar.
+O exemplo pressupõe que o Caddy corre diretamente no servidor. Se o Caddy e o Anotado
+partilharem uma rede Docker, usa `reverse_proxy anotado:4008`.
+Configura o domínio com HTTPS e mantém a porta 4008 fora do acesso público.
 
 ### Login único (Authelia, Authentik)
 
-Se já tens um login único à frente do Caddy, o Anotado pode confiar nele e não pedir password:
+Se já usas o Authelia, o Anotado pode aceitar o início de sessão através do Caddy. Neste exemplo, os três serviços partilham a mesma rede Docker.
 
 ```caddyfile
 notas.teudominio.pt {
@@ -165,77 +161,21 @@ Põe o site **inteiro** atrás do `forward_auth`: é o proxy que garante que o c
 browser. O Anotado só o lê com `TRUST_PROXY` ligado (o valor por omissão). A password, as passkeys e
 a verificação em dois passos continuam a funcionar.
 
-### Instalar no telemóvel
-
-Abre o endereço no **Chrome** (Android), entra com a password e escolhe **Menu do Anotado → Instalar app**
-(ou **⋮ → Instalar app** no Chrome). A app passa a aparecer na lista de apps e na pesquisa do telemóvel.
-
-> Se escolheres "Adicionar ao ecrã principal → Criar atalho", fica só um atalho (com o símbolo do Chrome no ícone)
-> que não aparece na lista de apps. Nesse caso apaga-o e instala de novo como acima.
-
-No iPhone: Safari → Partilhar → **Adicionar ao ecrã principal**.
-
-Com a app instalada no Android:
-
-- O Anotado aparece no menu **Partilhar** das outras apps: texto e links partilhados viram uma nota nova.
-- Um toque longo no ícone mostra os atalhos **Nova nota** e **Nova checklist**.
-- A app pede ao sistema para não apagar as notas guardadas no telemóvel, mesmo com pouco espaço.
-- Quando há uma versão nova, aparece um aviso com o botão **Atualizar**.
-
 ## App Android
 
-O [APK das releases](https://github.com/JorgeS15/Anotado/releases) inclui a interface do Anotado
-e usa o WebView do Android. Mantém o WebView atualizado. Não precisas de instalar um browser.
+O [APK oficial](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk) inclui a interface e usa o WebView do Android. Mantém o WebView atualizado. **Não precisas de instalar o Chrome nem o Brave.**
 
-1. Com ligação à internet, indica o endereço HTTPS do servidor na raiz do domínio
-   (por exemplo, `notas.teudominio.pt`), entra com a password e aguarda a primeira sincronização.
-2. Podes fechar e reabrir a app, consultar, criar e editar notas sem rede. Quando a ligação voltar,
-   abre a app para sincronizar. Antes de limpar dados ou desinstalar, confirma que não há alterações pendentes.
-3. Para trocar de servidor, mantém o ícone premido e escolhe **Mudar de servidor**.
+1. Instala o APK e abre o Anotado com ligação ao servidor.
+2. Introduz o domínio, por exemplo `notas.teudominio.pt`, e toca em **Abrir**. O servidor tem de responder por HTTPS na raiz do domínio. Um endereço como `https://exemplo.pt/notas` não funciona.
+3. Inicia sessão e aguarda a primeira sincronização. Toca na nuvem para confirmar a última atualização. A partir daqui podes fechar e reabrir a app, consultar anexos guardados e editar notas sem rede.
 
-A app tem armazenamento próprio. Antes de mudar da versão anterior, sincroniza as notas no browser.
-A sessão e as alterações locais por enviar não são transferidas. As atualizações da interface exigem
-um novo APK.
+Para mudar de servidor, mantém o ícone premido e escolhe **Mudar de servidor**. Podes também criar uma nota ou checklist pelos atalhos do ícone e enviar texto ou ligações para o Anotado pelo menu **Partilhar** do Android.
 
 Em **Menu → Definições Android** podes permitir notificações, autorizar alarmes exatos e ativar
 o bloqueio local com biometria ou código do dispositivo. O bloqueio é opcional, aplica-se ao abrir
 a app e ao voltar do segundo plano e oculta os títulos nos avisos. Não substitui a autenticação
 do servidor nem encripta a base de dados. O botão Voltar fecha primeiro o menu, diálogo ou editor
 ativo. As ligações externas abrem na aplicação escolhida pelo Android.
-
-### Atualizar para a v1.6.1
-
-Faz um backup, sincroniza os dispositivos com edições pendentes e atualiza o servidor antes dos clientes.
-O servidor guarda um registo de identificadores eliminados sem o conteúdo das notas. A proteção contra
-edições atrasadas aplica-se a eliminações feitas a partir desta atualização. Uma importação ou restauro
-explícito pode recuperar o identificador original. Se a eliminação definitiva não corresponder à revisão
-no lixo, a app volta a apresentar a nota do servidor. Confirma a versão antes de repetir a eliminação.
-
-Toca na nuvem para ver o último envio, as falhas e as notas pendentes. Se uma nota tiver sido eliminada
-noutro dispositivo, usa **Guardar uma cópia** para recuperar a edição local sem reativar o lembrete.
-Edita uma nota recusada para voltar a enviá-la ou usa **Sincronizar agora** para repetir manualmente.
-Se houver um conflito nas definições, a escolha aplica-se ao conjunto completo de definições partilhadas.
-Uma app anterior pode receber uma recusa ao alterar definições ou esvaziar o lixo. Atualiza-a antes de repetir.
-
-A importação de backups grandes valida todos os lotes antes da primeira gravação.
-Em caso de falha de ligação, **Retomar** repete o lote sem confirmação enquanto a app estiver aberta.
-Os lotes confirmados ficam guardados. Mantém o ficheiro disponível até ao fim da operação.
-
-### Organização e edição na v1.6.0
-
-Atualiza primeiro o servidor. Se este ainda não reconhecer os novos campos, as notas com esses
-dados ficam pendentes no dispositivo. Faz um backup antes de atualizar.
-
-- Usa o ícone de pasta no editor para atribuir uma pasta, etiquetas separadas por vírgulas e uma cor.
-  Na lista, o mesmo ícone filtra por pasta e por todas as etiquetas selecionadas.
-- O clipe permite juntar imagens (PNG, JPEG, GIF, WebP), PDF, texto, CSV, DOCX, XLSX, PPTX, ODT e ODS.
-  Cada nota aceita até 10 anexos e 4 MiB no total. Toca num ficheiro para guardar uma cópia.
-  Os anexos ficam disponíveis offline, integram os backups JSON e aumentam o tamanho da sincronização.
-  A importação de ficheiros grandes é feita em lotes. Se for interrompida, os lotes concluídos ficam guardados.
-- Seleciona texto e usa **B**, *I* ou o S rasurado. A pré-visualização mostra a formatação sem
-  os marcadores Markdown. Desliza a barra de ferramentas para ver mais ações, incluindo desfazer e refazer.
-- A lupa do editor ou Ctrl+F procura no título, texto e itens da lista. Usa as setas para navegar.
-- Em **Menu → Personalização avançada**, escolhe a letra, o espaçamento e a cor de destaque deste dispositivo.
 
 ### Sincronização em segundo plano no Android
 
@@ -249,24 +189,63 @@ Se a ligação cair, os dados ficam na fila para a próxima tentativa. Em **Menu
 a tarefa ou consultar a última verificação bem-sucedida. Terminar sessão ou mudar de servidor
 cancela a tarefa anterior. Depois de uma paragem forçada, volta a abrir a app.
 
-Para compilar localmente, executa `npm ci && npm run build:android` em `web/`, depois
-`gradle assembleDebug` em `android/`.
+## Aplicação web (PWA)
 
-<details>
-<summary>Para quem mantém o repositório: a chave de assinatura (uma vez só)</summary>
+Se preferires usar o navegador, abre o endereço HTTPS do servidor e inicia sessão.
 
-```sh
-keytool -genkeypair -keystore anotado.jks -alias anotado -keyalg RSA -keysize 4096 \
-  -validity 10000 -dname "CN=Anotado"
-base64 -w0 anotado.jks   # copia o resultado
-```
+- **Android ou computador** — escolhe **Menu do Anotado → Instalar app** quando disponível ou usa a opção de instalação do navegador.
+- **iPhone** — abre o endereço no Safari e escolhe **Partilhar → Adicionar ao ecrã principal**.
 
-No GitHub, em **Settings → Secrets and variables → Actions**, cria `ANDROID_KEYSTORE` (o texto em
-base64) e `ANDROID_KEYSTORE_PASSWORD` (a password escolhida). Guarda o `anotado.jks` num sítio
-seguro: sem ele, as próximas versões da app não se instalam por cima das anteriores. Sem estes
-secrets, o CI compila só uma versão de teste (debug), que não é anexada às releases.
+O APK e a PWA têm sessões e armazenamento separados. Antes de mudares de um para o outro, sincroniza as edições pendentes na instalação de origem. Depois inicia sessão na outra e confirma que as notas chegaram.
 
-</details>
+## Atualizar para a v1.6.1
+
+1. Em cada dispositivo, toca na nuvem e escolhe **Sincronizar agora**. Confirma que não há alterações pendentes. Guarda uma cópia em **Menu → Exportar backup** antes de atualizar.
+2. Atualiza primeiro o servidor. Se usas uma versão fixa, altera a imagem para `ghcr.io/jorges15/anotado:1.6.1`. Na pasta do ficheiro Compose, executa os comandos abaixo.
+
+   ```sh
+   docker compose pull anotado
+   docker compose up -d anotado
+   ```
+
+3. Confirma a versão em `https://notas.teudominio.pt/api/health`, usando o teu domínio.
+4. Instala o [APK v1.6.1](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk) sobre a versão oficial anterior, sem desinstalar nem limpar os dados. Na PWA, escolhe **Atualizar** quando surgir o aviso.
+
+Clientes antigos podem receber uma recusa ao alterar definições ou esvaziar o lixo. Atualiza-os antes de repetir a operação.
+
+## Organizar e editar notas
+
+- Usa o ícone de pasta no editor para atribuir uma pasta, etiquetas separadas por vírgulas e uma cor.
+  Na lista, o mesmo ícone filtra por pasta e por todas as etiquetas selecionadas.
+- O clipe permite juntar imagens (PNG, JPEG, GIF, WebP), PDF, texto, CSV, DOCX, XLSX, PPTX, ODT e ODS.
+  Cada nota aceita até 10 anexos e 4 MiB no total. Toca num ficheiro para guardar uma cópia.
+  Os anexos ficam disponíveis offline, integram os backups JSON e aumentam o tamanho da sincronização.
+- Seleciona texto e usa **B**, *I* ou o S rasurado. A pré-visualização mostra a formatação sem
+  os marcadores Markdown. Desliza a barra de ferramentas para ver mais ações, incluindo desfazer e refazer.
+- A lupa do editor ou Ctrl+F procura no título, texto e itens da lista. Usa as setas para navegar.
+- Em **Menu → Personalização avançada**, escolhe a letra, o espaçamento e a cor de destaque deste dispositivo.
+
+## Sincronização e recuperação
+
+O Anotado guarda as edições no dispositivo antes de as enviar. Com a app aberta e ligada, as alterações chegam em tempo real. Quando o servidor e a cópia local estão em dia, a verificação evita descarregar as notas e os anexos novamente.
+
+Toca na **nuvem** para ver a última atualização, o último envio, a última falha e as alterações pendentes.
+
+| Situação | O que fazer |
+| --- | --- |
+| Uma nota foi editada em dois dispositivos | Procura uma cópia com o sufixo `(conflito)` e compara os textos antes de apagar uma das versões. |
+| A eliminação foi cancelada | A nota mudou no servidor ou saiu do lixo. Revê a versão recuperada antes de voltar a eliminá-la. |
+| Outro dispositivo eliminou uma nota que editaste offline | Escolhe **Guardar uma cópia** para recuperar a edição como uma nova nota, sem reativar o lembrete. |
+| O servidor recusou uma nota | Lê o motivo, corrige a nota ou escolhe **Sincronizar agora** para repetir o envio. As restantes notas continuam a sincronizar. |
+| Há um conflito nas definições | Escolhe as definições do servidor ou as deste dispositivo. A escolha substitui o conjunto completo de nomes de cores, modelos e ordem manual. |
+
+Desde a v1.6.1, o servidor conserva os identificadores das notas eliminadas definitivamente, sem o respetivo conteúdo, para impedir que uma edição atrasada as volte a criar. Uma importação ou um restauro explícito pode recuperar o identificador original.
+
+### Backups e restauro
+
+- **Menu → Exportar backup** guarda as notas e os anexos deste dispositivo em JSON. **Menu → Importar backup** envia o ficheiro para o servidor e requer ligação.
+- Nas importações grandes, todos os lotes são validados antes da primeira gravação. Se a ligação falhar, mantém a app aberta e o ficheiro disponível. **Retomar** repete o primeiro lote por confirmar. Os lotes já confirmados ficam guardados.
+- **Menu → Servidor e backups** permite descarregar ou restaurar uma cópia diária. O restauro inclui os lembretes e mantém as notas criadas depois do backup. Para recuperar apenas o conteúdo de uma nota, abre **Mais opções → Histórico** no editor.
 
 ## Lembretes
 
@@ -324,6 +303,8 @@ e Tasker, está em [docs/automacoes.md](docs/automacoes.md).
 | `Esc`          | Fechar a nota / limpar a pesquisa   |
 | `Ctrl`+`Enter` | Fechar a nota                       |
 | `Ctrl`+`P`     | Imprimir a nota aberta              |
+| `Ctrl`+`F`     | Pesquisar dentro da nota aberta     |
+| `Ctrl`+`Z` / `Ctrl`+`Shift`+`Z` | Desfazer / refazer no texto |
 
 Nas checklists, `Enter` cria um novo item, `Tab` torna-o sub-item, `Backspace` num item vazio apaga-o, `Alt`+`↑`/`↓` move o
 item e `Ctrl`+`Espaço` marca-o. `Ctrl`+clique numa nota seleciona-a; `Esc` cancela a seleção.
@@ -349,17 +330,37 @@ android/  App Android com interface local em WebView
 e2e/      Testes end-to-end (Playwright)
 ```
 
-Sincronização: cada alteração é guardada primeiro no dispositivo e posta numa fila, que é enviada
-para o servidor quando há ligação. Cada dispositivo envia a versão em que se baseou; se outro
-dispositivo alterou a nota entretanto, ganha a edição mais recente e a outra fica como "(conflito)".
-As horas são corrigidas pelo relógio do servidor, para um telemóvel com a hora errada não estragar isto.
+O cliente guarda a revisão em que baseou a edição. Em conflitos de conteúdo entre dispositivos,
+o servidor mantém a edição mais recente e cria uma cópia da outra. O cliente usa a hora do
+servidor para compensar diferenças entre relógios.
+
+### Compilar a app Android
+
+Para compilar localmente, executa `npm ci && npm run build:android` em `web/`, depois
+`gradle assembleDebug` em `android/`.
+
+<details>
+<summary>Para quem mantém o repositório: a chave de assinatura (uma vez só)</summary>
+
+```sh
+keytool -genkeypair -keystore anotado.jks -alias anotado -keyalg RSA -keysize 4096 \
+  -validity 10000 -dname "CN=Anotado"
+base64 -w0 anotado.jks   # copia o resultado
+```
+
+No GitHub, em **Settings → Secrets and variables → Actions**, cria `ANDROID_KEYSTORE` (o texto em
+base64) e `ANDROID_KEYSTORE_PASSWORD` (a password escolhida). Guarda o `anotado.jks` num sítio
+seguro: sem ele, as próximas versões da app não se instalam por cima das anteriores. Sem estes
+secrets, o CI compila só uma versão de teste (debug), que não é anexada às releases.
+
+</details>
 
 ### Testes
 
 ```sh
-cd server && npm test                 # testes do servidor (node:test)
-cd web && npm run check && npm run build
-cd e2e && npm install && npx playwright install chromium && npx playwright test
+(cd server && npm ci && npm test)                 # testes do servidor (node:test)
+(cd web && npm ci && npm run check && npm run build)
+(cd e2e && npm ci && npx playwright install chromium && npx playwright test)
 ```
 
 O CI corre tudo isto em cada PR, antes de construir a imagem. O Dependabot abre PRs semanais
@@ -372,4 +373,4 @@ com atualizações de dependências.
 2. Faz merge. O CI publica as imagens `X.Y.Z`, `X.Y` e `X`, cria a tag `vX.Y.Z` e a release no GitHub
    com as notas dessa secção do CHANGELOG. Não é preciso fazer mais nada.
 
-Merges sem mudança de versão só atualizam a imagem `latest`.
+Os merges sem mudança de versão atualizam `latest` e a imagem identificada pelo commit, sem criar uma nova release.
