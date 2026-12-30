@@ -71,7 +71,8 @@ class SyncWorkerTest {
                 queue.transaction('outbox','readwrite').objectStore('outbox')
                   .put({kind:'put',note:local},'pending');
                 queue.transaction('outbox','readwrite').objectStore('outbox').put({kind:'delete',id:'gone'},'gone');
-                localStorage.setItem('anotado:settings-pending','1');
+                const base = {color_names:{},templates:[],order:[]};
+                localStorage.setItem('anotado:settings',JSON.stringify({...base,order:['edited'],pending:true,base}));
                 let fail = true;
                 const writes = [];
                 window.fetch = async (path,options) => {
@@ -84,7 +85,7 @@ class SyncWorkerTest {
                     }
                     if (path === '/api/notes/gone') return Response.json({});
                   }
-                  return new Response(JSON.stringify(path === '/api/notes' ? {notes:[
+                  return new Response(JSON.stringify(path === '/api/notes' ? {guardedDeletes:true,notes:[
                     {...local,title:'Server',updated_at:4},
                     {id:'edited',title:'Updated',updated_at:5},
                     {id:'new',title:'New',updated_at:6,reminder_at:456}
@@ -97,6 +98,33 @@ class SyncWorkerTest {
                 await window.anotadoPull('offline');
                 fail = false;
                 await window.anotadoPull('test');
+                window.blockedTest = async () => {
+                  const before = window.fetch;
+                  let attempts = 0;
+                  window.fetch = async (path,options) => {
+                    if (path === '/api/notes/invalid') {
+                      attempts++;
+                      return Response.json({error:'too long'}, {status:400});
+                    }
+                    if (path === '/api/notes/restored') {
+                      if (options.headers['X-Note-Revision'] !== '8') throw Error('missing base');
+                      return Response.json({note:{id:'restored',title:'Saved',updated_at:9}}, {status:409});
+                    }
+                    return before(path,options);
+                  };
+                  const tx = queue.transaction('outbox','readwrite');
+                  tx.objectStore('outbox').put({kind:'put',note:{...local,id:'invalid'},revision:'bad'},'invalid');
+                  tx.objectStore('outbox').put({kind:'delete',id:'restored',base:8,revision:'del'},'restored');
+                  await new Promise(resolve => tx.oncomplete = resolve);
+                  await window.anotadoPull('blocked');
+                  const saved = notes.transaction('notes').objectStore('notes').get('restored');
+                  await new Promise(resolve => saved.onsuccess = resolve);
+                  await window.anotadoPull('again');
+                  const entry = queue.transaction('outbox').objectStore('outbox').get('invalid');
+                  entry.onsuccess = () => AnotadoDevice.postMessage(attempts + ':' + saved.result.title + ':' + entry.result.rejection.status);
+                  const clean = queue.transaction('outbox','readwrite').objectStore('outbox');
+                  clean.delete('invalid');
+                };
                 const count = queue.transaction('outbox').objectStore('outbox').count();
                 count.onsuccess = () => AnotadoDevice.postMessage(count.result + ':' + writes.join(','));
 
@@ -112,6 +140,10 @@ class SyncWorkerTest {
             assertEquals("0:DELETE /api/notes/gone,PUT /api/notes/pending,PUT /api/settings", next())
             js("window.readBack()")
             assertEquals("""["Updated","New","Local"]""", next())
+            js("window.blockedTest()")
+            assertTrue(next().startsWith("pull:blocked:blocked:"))
+            assertTrue(next().startsWith("pull:again:blocked:"))
+            assertEquals("1:Saved:400", next())
             js("window.fetch = async () => new Response('', {status:401}); window.anotadoPull('expired')")
             assertEquals("pull:expired:logout", next())
         } finally {

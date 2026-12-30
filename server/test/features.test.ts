@@ -87,10 +87,11 @@ test('settings are validated, stored and shared', async () => {
   const expected = { color_names: { green: 'Compras' }, templates: [{ ...template, content: '' }], order: [] };
   assert.deepEqual(await res.json(), expected);
   assert.deepEqual(await (await call('/api/settings')).json(), expected);
-  // Older clients send no templates.
-  assert.deepEqual(await (await json('/api/settings', 'PUT', { color_names: {} })).json(), { color_names: {}, templates: [], order: [] });
+  // A legacy replacement cannot silently discard newer templates.
+  assert.equal((await json('/api/settings', 'PUT', { color_names: {} })).status, 409);
+  assert.deepEqual(await (await call('/api/settings')).json(), expected);
   assert.equal((await json('/api/settings', 'PUT', { color_names: { teal: 'x' } })).status, 400);
-  const ordered = await (await json('/api/settings', 'PUT', { color_names: {}, order: ['b', 'a', 'b'] })).json();
+  const ordered = await (await json('/api/settings', 'PUT', { ...expected, base: expected, order: ['b', 'a', 'b'] })).json();
   assert.deepEqual(ordered.order, ['b', 'a']);
   assert.equal((await json('/api/settings', 'PUT', { color_names: {}, order: ['../x'] })).status, 400);
   assert.equal((await json('/api/settings', 'PUT', { color_names: {}, templates: [{ ...template, name: ' ' }] })).status, 400);
@@ -315,4 +316,17 @@ test('single sign-on: a trusted proxy header opens a session, only for the allow
   // Without a trusted proxy the header is ignored: anyone could send it.
   const direct = createApp({ store: new Store(':memory:'), password: 'pw', secret: 's', authHeader: 'Remote-User', trustProxy: false });
   assert.equal((await (await direct.app.request('/api/session', { headers: { 'Remote-User': 'jorge' } })).json()).authenticated, false);
+});
+
+test('daily restore applies a reminder-only change exactly once', async () => {
+  const { call, login, store, backupDir } = setup();
+  await login();
+  const reminder_at = Date.now() + 600000;
+  store.upsert(makeNote());
+  const file = 'anotado-2026-01-03.json';
+  writeFileSync(join(backupDir, file), JSON.stringify({ notes: [makeNote({ reminder_at })] }));
+  const restore = async () => (await call('/api/backups/' + file + '/restore', { method: 'POST' })).json();
+  assert.equal((await restore()).restored, 1);
+  assert.equal(store.get('n1')?.reminder_at, reminder_at);
+  assert.equal((await restore()).restored, 0);
 });

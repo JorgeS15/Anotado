@@ -153,3 +153,93 @@ test('legacy updates preserve attachments and history restores removed files', a
   await call('/api/notes/n1/versions/' + version.id + '/restore', { method: 'POST' });
   assert.deepEqual(store.get('n1')?.details, details);
 });
+
+test('delete requires the exact trash revision, keeps restored history and rejects stale uploads', async () => {
+  const { call, json, login, store } = setup();
+  await login();
+  const url = '/api/notes/n1';
+  const remove = (revision?: number) => call(url, {
+    method: 'DELETE', headers: revision ? { 'X-Note-Revision': String(revision) } : {},
+  });
+  const original = makeNote({ deleted_at: 1000 });
+  await json(url, 'PUT', original);
+  assert.equal((await remove()).status, 409);
+  await json(url, 'PUT', makeNote({ content: 'Recovered', updated_at: 2000 }));
+  assert.equal((await remove(1000)).status, 409);
+  assert.equal((await remove(2000)).status, 409);
+  assert.equal(store.get('n1')?.content, 'Recovered');
+  assert.equal(store.versions('n1').length, 1);
+  await json(url, 'PUT', makeNote({ deleted_at: 3000, updated_at: 3000 }));
+  assert.equal((await remove(1000)).status, 409);
+  assert.equal((await remove(3000)).status, 200);
+  assert.equal((await remove(3000)).status, 200);
+  assert.equal((await json(url, 'PUT', original)).status, 410);
+  assert.equal(store.get('n1'), undefined);
+  assert.equal(store.versions('n1').length, 0);
+  await json('/api/import', 'POST', { notes: [original] });
+  assert.equal(store.wasRemoved('n1'), false);
+  store.purgeTrash(2000);
+  assert.equal((await json(url, 'PUT', original)).status, 410);
+});
+
+test('unchanged reads skip attachments, edits and deletion invalidate the generation', async () => {
+  const { call, login, store } = setup();
+  await login();
+  store.upsert(makeNote());
+  const { generation } = await (await call('/api/notes')).json();
+  const check = async (value: string) => (await call('/api/notes', { headers: { 'X-Notes-Generation': value } })).json();
+  const cached = await check(generation);
+  assert.equal(cached.unchanged, true);
+  assert.equal(cached.notes, undefined);
+  store.upsert(makeNote({ content: 'changed' }));
+  const fresh = await check(generation);
+  assert.equal(fresh.notes[0].content, 'changed');
+  assert.ok(fresh.notes[0].updated_at > 1000);
+  store.delete('n1');
+  assert.deepEqual((await check(fresh.generation)).notes, []);
+});
+
+test('a conflict with a full Unicode title can be exported and restored, including old backups', async () => {
+  const { call, json, login, store } = setup();
+  await login();
+  const title = '😀'.repeat(500);
+  store.upsert(makeNote({ title, updated_at: 3000 }), { client: 'a' });
+  const { conflict } = store.upsert(makeNote({ content: 'B', updated_at: 4000 }), { client: 'b', base: 1000 });
+  assert.ok(conflict && conflict.title.length <= 1000 && Buffer.from(conflict.title).toString() === conflict.title);
+  const data = await (await call('/api/export')).json();
+  assert.equal((await json('/api/import', 'POST', data)).status, 200);
+  const old = { notes: [makeNote({ id: 'legacy', title: title + ' (conflito)' })] };
+  assert.equal((await json('/api/import/validate', 'POST', old)).status, 200);
+  assert.equal(store.get('legacy'), undefined);
+  assert.equal((await json('/api/import', 'POST', old)).status, 200);
+  assert.equal(store.get('legacy')?.title, title);
+  const invalid = await json('/api/import/validate', 'POST', { notes: [makeNote(), { id: 'x' }] });
+  assert.equal(invalid.status, 400);
+  assert.match((await invalid.json()).error, /Note 2/);
+});
+
+test('removing a recently added attachment bypasses the history interval', () => {
+  const store = new Store(':memory:');
+  const files = [{ type: 'text/plain', name: 'a.txt', data: 'YWJj' }];
+  const details = { folder: '', tint: '', tags: [], files };
+  store.upsert(makeNote());
+  store.upsert(makeNote({ details, updated_at: 2000 }));
+  store.upsert(makeNote({ details: { ...details, files: [] }, updated_at: 3000 }));
+  assert.deepEqual(store.versions('n1')[0].note.details?.files, files);
+});
+
+test('merge unrelated offline settings edits and reject conflicting ones', async () => {
+  const { call, json, login } = setup();
+  await login();
+  const base = { color_names: {}, templates: [], order: [] };
+  const template = { id: 'a', name: 'A', title: '', color: 'blue', type: 'text', items: [], content: '' };
+  const put = (changes: object) => json('/api/settings', 'PUT', { ...base, base, ...changes });
+  await put({ color_names: { green: 'Work' }, templates: [template] });
+  const merged = await put({ order: ['n1'], templates: [{ ...template, id: 'b' }] });
+  assert.deepEqual(await merged.json(), {
+    color_names: { green: 'Work' }, order: ['n1'], templates: [template, { ...template, id: 'b' }],
+  });
+  assert.equal((await put({ color_names: { green: 'Home' } })).status, 409);
+  assert.equal((await put({ templates: [{ ...template, name: 'B' }] })).status, 409);
+  assert.equal((await (await call('/api/settings')).json()).color_names.green, 'Work');
+});

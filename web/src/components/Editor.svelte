@@ -110,18 +110,34 @@
 
   function convert() {
     if (!note) return;
+    const before = { type: note.type, content: note.content, items: $state.snapshot(note.items) };
     if (note.type === 'text') {
-      preview = false;
-      undo = redo = [];
-      note.items = textToItems(note.content);
+      const items = textToItems(note.content);
+      if (items.length > LIMITS.items || items.some(item => item.text.length > LIMITS.itemText))
+        return notify(t('A lista excederia 2000 itens ou 10 000 caracteres por item. O texto foi mantido.'));
+      if (itemsToText(items) !== note.content && !confirm(t('Converter e remover linhas vazias e espaços nas margens?'))) return;
+      note.items = items;
       note.content = '';
       note.type = 'checklist';
     } else {
-      note.content = itemsToText(note.items);
+      const content = itemsToText(note.items);
+      if (content.length > LIMITS.content)
+        return notify(t('O texto excederia 200 000 caracteres. A lista foi mantida.'));
+      if (note.items.some(i => i.done || i.indent) && !confirm(t('Converter e perder os estados e a hierarquia da lista?'))) return;
+      note.content = content;
       note.items = [];
       note.type = 'text';
     }
+    preview = false;
+    clearHistory();
     changed();
+    const key = id;
+    const revision = note.updated_at;
+    notify(t('Nota convertida'), () => {
+      const current = store.notes[key];
+      if (current?.updated_at === revision) store.update(key, before);
+      else notify(t('A nota mudou entretanto.'));
+    });
   }
 
   function toggleArchive() {
@@ -247,28 +263,58 @@
     if (field) revealField(field, match.start, match.end);
   }
 
-  let undo = $state.raw<string[]>([]);
-  let redo = $state.raw<string[]>([]);
+  type Frame = { text: string; start: number; end: number };
+  let undo = $state.raw<Frame[]>([]);
+  let redo = $state.raw<Frame[]>([]);
   let lastEdit = 0;
+  let expected: string | undefined;
+  let selection: Frame | undefined;
+
+  function clearHistory() {
+    undo = [];
+    redo = [];
+    lastEdit = 0;
+    expected = undefined;
+    selection = undefined;
+  }
+
+  // Acknowledging our own edit only changes synced. A new text invalidates both stacks.
+  $effect(() => {
+    const current = note?.content;
+    if (note?.type !== 'text' || current !== expected) clearHistory();
+  });
+
+  function frame(text: string): Frame {
+    return { text, start: contentEl?.selectionStart ?? 0, end: contentEl?.selectionEnd ?? 0 };
+  }
+
   function changeText(value: string, format = false) {
     if (!note || value === note.content) return;
+    if (expected !== undefined && note.content !== expected) clearHistory();
     const time = Date.now();
-    if (format || time - lastEdit > 600) undo = [...undo.slice(-29), note.content];
+    const previous = !format && selection?.text === note.content ? selection : frame(note.content);
+    if (format || time - lastEdit > 600) undo = [...undo.slice(-29), previous];
     lastEdit = format ? 0 : time;
     redo = [];
+    selection = undefined;
+    expected = value;
     note.content = value;
     changed();
   }
 
-  function step(back: boolean) {
+  async function step(back: boolean) {
     const stack = back ? undo : redo;
-    if (!note || !stack.length) return;
+    if (!note || !stack.length || note.content !== expected) return clearHistory();
     const next = stack[stack.length - 1];
-    if (back) { undo = undo.slice(0,-1); redo = [...redo, note.content]; }
-    else { redo = redo.slice(0,-1); undo = [...undo, note.content]; }
+    if (back) { undo = undo.slice(0,-1); redo = [...redo, frame(note.content)]; }
+    else { redo = redo.slice(0,-1); undo = [...undo, frame(note.content)]; }
     lastEdit = 0;
-    note.content = next;
+    expected = next.text;
+    note.content = next.text;
     changed();
+    await tick();
+    contentEl?.focus();
+    contentEl?.setSelectionRange(next.start, next.end);
   }
 
   async function formatText(marker: string) {
@@ -507,6 +553,7 @@
             bind:this={contentEl}
             value={note.content}
             use:autogrow={note.content}
+            onbeforeinput={e => selection = frame(e.currentTarget.value)}
             oninput={(e) => { changeText(e.currentTarget.value); }}
             readonly={trashed}></textarea>
           {/if}
@@ -546,6 +593,7 @@
       onclose={() => (historyOpen = false)}
       onrestored={() => {
         historyOpen = false;
+        clearHistory();
         notify(t('Versão restaurada'));
       }} />
   {/if}

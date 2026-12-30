@@ -28,7 +28,8 @@ if (embedded) {
     const prefix = 'pull:' + token + ':';
     try {
       const status = await store.backgroundPull(workerPage);
-      device(prefix + (status === 'partial' ? 'partial:' + reminderAgenda(store.notes) : status === 'ok' ? reminderAgenda(store.notes) : status));
+      if (status === 'logout' || status === 'retry') device(prefix + status);
+      else device(prefix + (status === 'ok' ? '' : status + ':') + reminderAgenda(store.notes));
     } catch {
       device(prefix + 'retry');
     }

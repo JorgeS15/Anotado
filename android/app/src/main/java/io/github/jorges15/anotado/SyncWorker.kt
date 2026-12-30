@@ -113,7 +113,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     Result.success()
                 }
                 else -> {
-                    Reminders.replace(c, JSONArray(reply.removePrefix("partial:")))
+                    Reminders.replace(c, JSONArray(reply.removePrefix("partial:").removePrefix("blocked:")))
+                    // An edit or user choice is required. Keep the normal schedule without a retry storm.
+                    if (reply.startsWith("blocked:")) return@withContext Result.success()
                     if (reply.startsWith("partial:")) return@withContext Result.retry()
                     prefs(c).edit().putLong("last", System.currentTimeMillis()).apply()
                     Result.success()
