@@ -203,6 +203,24 @@ a app e ao voltar do segundo plano e oculta os títulos nos avisos. Não substit
 do servidor nem encripta a base de dados. O botão Voltar fecha primeiro o menu, diálogo ou editor
 ativo. As ligações externas abrem na aplicação escolhida pelo Android.
 
+### Atualizar para a v1.6.1
+
+Faz um backup, sincroniza os dispositivos com edições pendentes e atualiza o servidor antes dos clientes.
+O servidor guarda um registo de identificadores eliminados sem o conteúdo das notas. A proteção contra
+edições atrasadas aplica-se a eliminações feitas a partir desta atualização. Uma importação ou restauro
+explícito pode recuperar o identificador original. Se a eliminação definitiva não corresponder à revisão
+no lixo, a app volta a apresentar a nota do servidor. Confirma a versão antes de repetir a eliminação.
+
+Toca na nuvem para ver o último envio, as falhas e as notas pendentes. Se uma nota tiver sido eliminada
+noutro dispositivo, usa **Guardar uma cópia** para recuperar a edição local sem reativar o lembrete.
+Edita uma nota recusada para voltar a enviá-la ou usa **Sincronizar agora** para repetir manualmente.
+Se houver um conflito nas definições, a escolha aplica-se ao conjunto completo de definições partilhadas.
+Uma app anterior pode receber uma recusa ao alterar definições ou esvaziar o lixo. Atualiza-a antes de repetir.
+
+A importação de backups grandes valida todos os lotes antes da primeira gravação.
+Em caso de falha de ligação, **Retomar** repete o lote sem confirmação enquanto a app estiver aberta.
+Os lotes confirmados ficam guardados. Mantém o ficheiro disponível até ao fim da operação.
+
 ### Organização e edição na v1.6.0
 
 Atualiza primeiro o servidor. Se este ainda não reconhecer os novos campos, as notas com esses

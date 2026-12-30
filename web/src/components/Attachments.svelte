@@ -2,13 +2,16 @@
   import { onDestroy } from 'svelte';
   import { device, embedded } from '../lib/android';
   import { emptyDetails, fileTypes } from '../lib/details';
+  import { store } from '../lib/store.svelte';
   import { t } from '../lib/i18n';
   import type { Attachment, Note } from '../lib/types';
   import Icon from './Icon.svelte';
 
-  let { note, changed, notify }: { note: Note; changed: () => void; notify: (message: string) => void } = $props();
+  let { note, changed, notify }: { note: Note; changed: () => void; notify: (message: string, undo?: () => void) => void } = $props();
   let picker: HTMLInputElement;
   let reader: FileReader | undefined;
+  const bytes = $derived((note.details?.files ?? []).reduce((total, f) =>
+    total + Math.floor(f.data.length * 3 / 4) - (f.data.endsWith('==') ? 2 : f.data.endsWith('=') ? 1 : 0), 0));
   onDestroy(() => reader?.abort());
   export function choose() { picker.click(); }
 
@@ -18,8 +21,7 @@
     if (!fileTypes.includes(type) || !file.size || file.name.length > 180 || !file.name.trim() || /[\\/\x00-\x1f]/.test(file.name))
       return notify(t('Ficheiro vazio, nome inválido ou formato não suportado.'));
     const files = note.details?.files ?? [];
-    const size = files.reduce((total,f) => total + Math.floor(f.data.replace(/=+$/, '').length * 3 / 4), 0);
-    if (files.length >= 10 || size + file.size > 4 * 1024 * 1024)
+    if (files.length >= 10 || bytes + file.size > 4 * 1024 * 1024)
       return notify(t('Limite por nota de 10 anexos e 4 MiB no total.'));
     const target = note;
     reader = new FileReader();
@@ -34,6 +36,20 @@
     reader.readAsDataURL(file);
   }
 
+  function remove(index: number) {
+    if (!note.details || !confirm(t('Remover este anexo?'))) return;
+    const [file] = note.details.files.splice(index, 1);
+    changed();
+    const key = note.id;
+    const revision = note.updated_at;
+    notify(t('Anexo removido'), () => {
+      const current = store.notes[key];
+      if (!current?.details || current.updated_at !== revision) return notify(t('A nota mudou entretanto.'));
+      current.details.files.splice(index, 0, file);
+      store.put(current);
+    });
+  }
+
   function save(file: Attachment) {
     const type = 'application/octet-stream';
     if (embedded) return device('export:' + JSON.stringify({name:file.name, type, base64:file.data}));
@@ -45,7 +61,10 @@
   }
 </script>
 
-<input hidden type="file" accept={fileTypes.join(',')} bind:this={picker}
+{#if bytes}
+  <small>{t('Anexos')} · {Math.ceil(bytes / 1024)} / 4096 KiB</small>
+{/if}
+<input hidden type="file"  accept={fileTypes.join(',')} bind:this={picker}
   onchange={e => { add(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
 {#each note.details?.files ?? [] as file, index}
   <div class="file">
@@ -55,12 +74,13 @@
       {:else}
         <Icon name="download" />
       {/if}
-      <span>{file.name} · {Math.ceil(file.data.length * .75 / 1024)} KiB</span>
+      <span>{file.name} · {Math.ceil(file.data.length * .75 / 1024)} KiB
+        {#if store.rejected[note.id]} · {t('Não sincronizada')}
+        {:else if note.synced !== note.updated_at} · {t('Alterações pendentes')}{/if}
+      </span>
     </button>
     {#if note.deleted_at == null}
-      <button class="icon-btn" title={t('Remover anexo')} onclick={() => {
-        if (confirm(t('Remover este anexo?'))) { note.details?.files.splice(index, 1); changed(); }
-      }}><Icon name="close" size={18}/></button>
+      <button class="icon-btn" title={t('Remover anexo')} onclick={() => remove(index)}><Icon name="close" size={18}/></button>
     {/if}
   </div>
 {/each}

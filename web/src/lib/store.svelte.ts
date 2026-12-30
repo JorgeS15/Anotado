@@ -15,10 +15,13 @@ import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVe
  * pushes changes from other devices back over Server-Sent Events.
  */
 
-type OutboxEntry = ({ kind: 'put'; note: Note } | { kind: 'delete'; id: string }) & { revision?: string };
+type OutboxEntry = ({ kind: 'put'; note: Note } | { kind: 'delete'; id: string; base?: number }) & {
+  revision?: string;
+  rejection?: { status: number; reason: string };
+};
 
 // Compare and delete inside one transaction, including when a second tab edits the same note.
-function acknowledge(id: string, entry: OutboxEntry) {
+function acknowledge(id: string, entry: OutboxEntry, rejection?: OutboxEntry['rejection']) {
   return outboxDb<boolean>('readwrite', (db) => {
     const request = db.get(id);
     let matched = false;
@@ -27,7 +30,9 @@ function acknowledge(id: string, entry: OutboxEntry) {
       // Entries written before 1.5.1 have no revision.
       matched = !current || (entry.revision ? current.revision === entry.revision
         : JSON.stringify(current) === JSON.stringify(entry));
-      if (matched && current) db.delete(id);
+      if (!matched || !current) return;
+      if (rejection) db.put({ ...current, rejection }, id);
+      else db.delete(id);
     };
     return promisifyRequest(db.transaction).then(() => matched);
   });
@@ -35,9 +40,12 @@ function acknowledge(id: string, entry: OutboxEntry) {
 
 export class HttpError extends Error {
   status: number;
-  constructor(status: number, message?: string) {
+  payload?: { settings?: Settings; note?: Note };
+  constructor(status: number, message?: string, payload?: HttpError['payload']) {
+
     super(message ?? `HTTP ${status}`);
     this.status = status;
+    this.payload = payload;
   }
 }
 
@@ -63,7 +71,7 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new HttpError(res.status, body.error);
+    throw new HttpError(res.status, body.error, body);
   }
   return res.json() as Promise<T>;
 }
@@ -81,39 +89,42 @@ function rememberAuth(value: boolean) {
   }
 }
 
-function loadSettings(): Settings {
-  try {
-    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
-    if (raw && typeof raw.color_names === 'object') {
-      return {
-        color_names: raw.color_names ?? {},
-        templates: Array.isArray(raw.templates) ? raw.templates : [],
-        order: Array.isArray(raw.order) ? raw.order : [],
-      };
-    }
-  } catch {
-    /* ignore */
-  }
+function emptySettings(): Settings {
   return { color_names: {}, templates: [], order: [] };
 }
 
-function storeSettings(settings: Settings, pending: boolean) {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    if (pending) localStorage.setItem(SETTINGS_PENDING_KEY, '1');
-    else localStorage.removeItem(SETTINGS_PENDING_KEY);
-    return true;
-  } catch {
-    return false;
-  }
+function validSettings(value: Settings | undefined): value is Settings {
+  return !!value?.color_names && typeof value.color_names === 'object' && !Array.isArray(value.color_names)
+    && Array.isArray(value.templates) && Array.isArray(value.order);
 }
 
-function settingsPending(): boolean {
+// Keep the pending flag and the common base in the same write as the values.
+// Old pending data without a baseline requires an explicit choice before upload.
+function loadSettings() {
   try {
-    return localStorage.getItem(SETTINGS_PENDING_KEY) === '1';
-  } catch {
-    return false;
-  }
+    const raw = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null');
+    const pending = raw?.pending ?? (localStorage.getItem(SETTINGS_PENDING_KEY) === '1');
+    if (!raw && !pending) return { value: emptySettings(), pending: false, base: emptySettings() };
+    if (validSettings(raw)) {
+      const { color_names, templates, order } = raw;
+      const value = { color_names, templates, order };
+      const base = (raw as Settings & { base?: Settings }).base;
+      return { value, pending: !!pending, base: pending ? (validSettings(base) ? base : undefined) : value };
+    }
+  } catch { /* Never upload defaults on a read failure. */ }
+  return { value: emptySettings(), pending: false, base: undefined, invalid: true };
+}
+
+function storeSettings(settings: Settings, pending: boolean, base?: Settings) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, pending, base: pending ? base : undefined }));
+    localStorage.removeItem(SETTINGS_PENDING_KEY);
+    return true;
+  } catch { return false; }
+}
+
+function settingsPending() {
+  return loadSettings().pending;
 }
 
 function hadAuth(): boolean | undefined {
@@ -131,7 +142,11 @@ class NoteStore {
   storageError = $state(false);
   readFailed = $state(false);
   logoutPending = $state(false);
-  settingsDirty = $state(settingsPending());
+  private cachedSettings = loadSettings();
+  private settingsBase = this.cachedSettings.base;
+  settingsDirty = $state(this.cachedSettings.pending);
+  settingsConflict = $state<Settings>();
+  invalidSettings = $state(!!this.cachedSettings.invalid);
   settingsError = $state(false);
   private settingsRevision = 0;
   private sendingSettings = false;
@@ -156,7 +171,7 @@ class NoteStore {
         await this.writes;
         if (this.unsaved.size) return;
         await setMany(Object.values(this.notes).map(n => [n.id, snapshot(n)]), notesDb);
-        if (!storeSettings(this.settings, this.settingsDirty)) return;
+        if (!storeSettings(this.settings, this.settingsDirty, this.settingsBase)) return;
         this.storageError = false;
       } catch { return; }
     }
@@ -172,9 +187,19 @@ class NoteStore {
   pending = $state(0);
   loaded = $state(false);
   /** Notes the server refused (e.g. too large), by id. Kept locally and retried until fixed. */
+  removedRemotely = $state<Record<string, boolean>>({});
+  deleteConflict = $state(false);
+  lastUpload = $state(0);
+  lastFailure = $state(0);
+
+  private stamp(field: 'lastUpload' | 'lastFailure') {
+    this[field] = Date.now();
+    try { localStorage.setItem('anotado:' + field, String(this[field])); } catch { /* optional */ }
+  }
+
   rejected = $state<Record<string, string>>({});
   /** Shared by every device: colour names. Edited offline too, and sent on the next sync. */
-  settings = $state<Settings>(loadSettings());
+  settings = $state<Settings>(this.cachedSettings.value);
   /** Days notes stay in the trash, as configured on the server. */
   trashDays = $state(30);
   /** A newer release the server knows about. */
@@ -200,11 +225,20 @@ class NoteStore {
 
   private async loadLocal() {
     const [stored, outbox] = await Promise.all([values<Note>(notesDb), entries<string, OutboxEntry>(outboxDb)]);
+    try {
+      this.lastUpload = Number(localStorage.getItem('anotado:lastUpload')) || 0;
+      this.lastFailure = Number(localStorage.getItem('anotado:lastFailure')) || 0;
+      this.deleteConflict = localStorage.getItem('anotado:delete-conflict') === '1';
+    } catch { /* optional */ }
     const map: Record<string, Note> = {};
     for (const note of stored) map[note.id] = note;
     // The outbox is the write-ahead journal. Replay interrupted cache writes on startup.
     for (const [id, entry] of outbox) {
       this.outboxIds.add(id);
+      if (entry.rejection) {
+        this.rejected[id] = entry.rejection.reason;
+        if (entry.rejection.status === 410) this.removedRemotely[id] = true;
+      }
       if (entry.kind === 'put') map[id] = entry.note;
       else delete map[id];
     }
@@ -415,14 +449,23 @@ class NoteStore {
     this.logoutPending = true;
     this.setAuth(false);
     this.stopRetry();
+    this.resumeImport = undefined;
+    this.importError = '';
     clearTimeout(this.saveTimer);
     this.dirty.clear();
     this.unsaved.clear();
     this.lastRefresh = 0;
     localStorage.removeItem('anotado:last-refresh');
+    for (const key of ['lastUpload', 'lastFailure', 'delete-conflict', 'generation']) localStorage.removeItem('anotado:' + key);
+    this.lastUpload = this.lastFailure = 0;
+    this.deleteConflict = false;
+    this.removedRemotely = {};
     this.notes = {};
     this.rejected = {};
     this.settings = { color_names: {}, templates: [], order: [] };
+    this.settingsBase = emptySettings();
+    this.invalidSettings = false;
+    this.settingsConflict = undefined;
     storeSettings(this.settings, false);
     this.settingsDirty = false;
     this.outboxIds.clear();
@@ -474,12 +517,32 @@ class NoteStore {
   }
 
   /** Permanently deletes a note on every device. */
+  dismissDeleteConflict() {
+    this.deleteConflict = false;
+    try { localStorage.removeItem('anotado:delete-conflict'); } catch { /* optional */ }
+  }
+
+  async recoverCopy(id: string) {
+    const source = this.notes[id];
+    if (!source || !this.removedRemotely[id]) return;
+    const revision = source.updated_at;
+    const copy = { ...snapshot(source), id: uid(), synced: undefined, deleted_at: null, reminder_at: null };
+    this.put(copy);
+    this.persistNow();
+    await this.writes;
+    if (this.storageError || this.unsaved.has(copy.id) || !this.removedRemotely[id]) return;
+    // The copy is durable before retiring the rejected revision.
+    if (this.notes[id] === source && source.updated_at === revision) this.purge(id);
+  }
+
   purge(id: string) {
+    const base = this.notes[id]?.synced;
+    delete this.removedRemotely[id];
     this.dirty.delete(id);
     delete this.rejected[id];
     delete this.notes[id];
     this.changed(id);
-    this.queue({ kind: 'delete', id });
+    this.queue({ kind: 'delete', id, base });
   }
 
   persistNow() {
@@ -531,37 +594,75 @@ class NoteStore {
   // --- Settings ---------------------------------------------------------------
 
   saveSettings(settings: Settings) {
+    if (this.invalidSettings) { this.settingsError = true; return; }
     this.settings = settings;
     this.settingsRevision++;
     this.settingsDirty = true;
-    if (!storeSettings(settings, true)) this.storageError = true;
+    if (!storeSettings(settings, true, this.settingsBase)) this.storageError = true;
     this.syncSettings();
   }
 
   /** Sends local settings changes, or fetches the server's when there are none. */
   private supportsDetails?: boolean;
+  private guardedDeletes?: boolean;
+
+  resolveSettings(useLocal: boolean) {
+    const remote = this.settingsConflict;
+    if (!remote) return;
+    this.settingsConflict = undefined;
+    this.settingsBase = $state.snapshot(remote);
+    if (useLocal) this.saveSettings(this.settings);
+    else {
+      this.settingsDirty = false;
+      this.settingsError = false;
+      this.settingsRevision++;
+      this.settings = remote;
+      if (!storeSettings(remote, false)) this.storageError = true;
+    }
+  }
+
   private async syncSettings() {
     if (this.auth !== 'yes') return;
-    if (this.sendingSettings || (settingsPending() && !this.settingsDirty)) return;
+    if (this.settingsConflict || this.sendingSettings || (settingsPending() && !this.settingsDirty)) return;
     const epoch = this.epoch;
     const revision = this.settingsRevision;
     this.sendingSettings = true;
     try {
       const pending = this.settingsDirty;
-      const sent = pending ? $state.snapshot(this.settings) : undefined;
+      if (pending && !this.settingsBase) {
+        const remote = await api<Settings>('/api/settings', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+        if (epoch === this.epoch && revision === this.settingsRevision && validSettings(remote)) {
+          this.settingsConflict = remote;
+          this.settingsError = true;
+        }
+        return;
+      }
+      const sent = pending ? { ...$state.snapshot(this.settings), base: this.settingsBase } : undefined;
       const result = await api<Settings>('/api/settings', {
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000),
         ...(pending && { method: 'PUT', body: JSON.stringify(sent) }),
       });
-      if (!result?.color_names) throw new Error('Invalid settings');
+      if (!validSettings(result)) throw new Error('Invalid settings');
+      if (pending && epoch === this.epoch && revision !== this.settingsRevision) {
+        this.settingsBase = sent && { color_names: sent.color_names, order: sent.order, templates: sent.templates };
+        if (!storeSettings(this.settings, true, this.settingsBase)) this.storageError = true;
+        return;
+      }
       if (epoch !== this.epoch || revision !== this.settingsRevision) return;
+      if (pending) this.stamp('lastUpload');
       this.settingsError = false;
       this.settingsDirty = false;
+      this.invalidSettings = false;
+      this.settingsBase = result;
       this.settings = result;
       if (!storeSettings(result, false)) this.storageError = true;
     } catch (err) {
       if (epoch === this.epoch) {
+        this.stamp('lastFailure');
         this.settingsError = true;
+        if (err instanceof HttpError && err.status === 409 && validSettings(err.payload?.settings)) {
+          this.settingsConflict = err.payload.settings;
+        }
         if (err instanceof HttpError && err.status === 401) this.setAuth(false);
       }
     } finally {
@@ -573,6 +674,8 @@ class NoteStore {
   private applySettings(settings: Settings) {
     if (this.settingsDirty || settingsPending()) return;
     this.settingsRevision++;
+    this.settingsBase = settings;
+    this.invalidSettings = false;
     this.settings = settings;
     if (!storeSettings(settings, false)) this.storageError = true;
   }
@@ -595,6 +698,7 @@ class NoteStore {
           if (epoch !== this.epoch) return;
           const version = versions.get(id) ?? 0;
           if (this.unsaved.has(id) || this.dirty.has(id) || (this.versions.get(id) ?? 0) !== version) continue;
+          if (entry.rejection && !this.refreshing) continue;
           let keep = false;
           try {
             if (entry.kind === 'put') {
@@ -621,9 +725,17 @@ class NoteStore {
                 await this.applyRemote(res.note, true);
               }
             } else {
-              await api(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+              if (this.guardedDeletes === undefined && !await this.pull(true)) return;
+              if (!this.guardedDeletes) {
+                this.rejected[id] = t('Atualiza o servidor para a v1.6.1 para eliminar notas em segurança.');
+                continue;
+              }
+              await api(`/api/notes/${encodeURIComponent(id)}`, {
+                method: 'DELETE', headers: { 'X-Note-Revision': String(entry.base ?? 'unknown') },
+              });
             }
             if (epoch !== this.epoch) return;
+            this.stamp('lastUpload');
             this.changed(id);
             this.online = true;
           } catch (err) {
@@ -632,18 +744,25 @@ class NoteStore {
               this.setAuth(false);
               return;
             }
-            if (err instanceof HttpError && err.status >= 400 && err.status < 500) {
-              if (entry.kind === 'put') {
-                // Never drop the edit: keep it on the device and in the outbox, and tell the user.
-                // A later edit replaces this entry and is sent again.
-                this.rejected[id] = /too long|too many/.test(err.message)
+            this.stamp('lastFailure');
+            if (err instanceof HttpError && err.status === 409 && entry.kind === 'delete' && err.payload?.note?.id === id) {
+              if ((this.versions.get(id) ?? 0) !== version || this.dirty.has(id)) continue;
+              await this.applyRemote(err.payload.note, true);
+              this.deleteConflict = true;
+              try { localStorage.setItem('anotado:delete-conflict', '1'); } catch { /* optional */ }
+            } else if (err instanceof HttpError && err.status >= 400 && err.status < 500 &&
+                       ![408, 425, 429].includes(err.status)) {
+              if ((this.versions.get(id) ?? 0) !== version || this.dirty.has(id)) continue;
+              const reason = entry.kind === 'delete' ? t('O servidor recusou a eliminação.')
+                : err.status === 410 ? t('Nota eliminada noutro dispositivo. Podes guardar uma cópia com um novo identificador.')
+                : /too long|too many/.test(err.message)
                   ? t('A nota é demasiado grande para guardar no servidor. Encurta-a para voltar a sincronizar.')
                   : t('O servidor recusou esta nota ({error}). Fica guardada só neste dispositivo.', { error: err.message });
-                keep = true;
-              } else {
-                keep = true;
-                this.rejected[id] = t('O servidor recusou a eliminação.');
+              if (await acknowledge(id, entry, { status: err.status, reason })) {
+                this.rejected[id] = reason;
+                if (err.status === 410) this.removedRemotely[id] = true;
               }
+              keep = true;
             } else {
               this.online = false;
               if (!cold) this.startRetry();
@@ -654,6 +773,7 @@ class NoteStore {
             if (await acknowledge(id, entry) && (this.versions.get(id) ?? 0) === version) {
               this.outboxIds.delete(id);
               delete this.rejected[id];
+              delete this.removedRemotely[id];
             }
           }
         }
@@ -666,6 +786,11 @@ class NoteStore {
     return this.flushing;
   }
 
+  // Never reuse a generation after missing/partial IndexedDB writes or local changes.
+  private manifest() {
+    return JSON.stringify(Object.values(this.notes).map(n => [n.id, n.updated_at, n.synced]).sort());
+  }
+
   /** Fetches the full server state and reconciles it with local data. */
   async pull(background = false) {
     const epoch = this.epoch;
@@ -674,20 +799,38 @@ class NoteStore {
     // Changed by a live event after the request started: the response is older than what we have.
     const newer = (id: string) => (this.liveChanges.get(id) ?? 0) > startedAt;
     let serverNotes: Note[];
+    let generation: string | undefined;
+    let validator: string | undefined;
+    try {
+      const cache = JSON.parse(localStorage.getItem('anotado:generation') ?? 'null');
+      if (cache?.generation && !this.storageError && !this.dirty.size && !this.outboxIds.size &&
+          cache.manifest === this.manifest()) validator = cache.generation;
+    } catch { /* Fetch everything if the cache cannot be verified. */ }
     this.pulls++;
     try {
-      const response = await api<{ notes: Note[]; noteDetails?: boolean }>('/api/notes', background ? {
-        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000),
-      } : undefined);
+      const response = await api<{ notes: Note[]; noteDetails?: boolean; guardedDeletes?: boolean;
+        generation?: string; unchanged?: boolean }>('/api/notes', {
+        headers: validator ? { 'X-Notes-Generation': validator } : {},
+        cache: 'no-store', ...(background && { redirect: 'error', signal: AbortSignal.timeout(25000) }),
+      });
+      if (request !== this.latestPull || epoch !== this.epoch) return false;
+      if (background && (this.auth !== 'yes' || !hadAuth())) return false;
+      generation = response.generation;
+      this.guardedDeletes = response.guardedDeletes === true;
+      if (response.unchanged && validator && generation === validator) {
+        this.supportsDetails = response.noteDetails === true;
+        this.online = true;
+        this.recordRefresh();
+        return true;
+      }
       serverNotes = response.notes;
       if (!Array.isArray(serverNotes) || serverNotes.some((n) => !n || typeof n.id !== 'string'
           || !Number.isFinite(n.updated_at) || typeof n.title !== 'string')) throw new Error('Invalid notes');
-      if (request !== this.latestPull || epoch !== this.epoch) return false;
       this.supportsDetails = response.noteDetails === true;
-      if (background && (this.auth !== 'yes' || !hadAuth())) return false;
       this.online = true;
     } catch (err) {
       if (epoch !== this.epoch || request !== this.latestPull) return false;
+      this.stamp('lastFailure');
       if (err instanceof HttpError && err.status === 401) this.setAuth(false);
       else this.online = false;
       return false;
@@ -723,20 +866,32 @@ class NoteStore {
     });
     if (epoch !== this.epoch || request !== this.latestPull || this.storageError) return false;
     if (this.auth === 'yes') {
-      this.lastRefresh = Date.now();
-      try { localStorage.setItem('anotado:last-refresh', String(this.lastRefresh)); } catch { /* private mode */ }
+      this.recordRefresh();
+      if (generation && startedAt === this.liveSeq && !this.dirty.size && !this.outboxIds.size) {
+        try {
+          localStorage.setItem('anotado:generation', JSON.stringify({ generation, manifest: this.manifest() }));
+        } catch { /* The next pull falls back to the full response. */ }
+      }
     }
     return true;
   }
 
+  private recordRefresh() {
+    this.lastRefresh = Date.now();
+    try { localStorage.setItem('anotado:last-refresh', String(this.lastRefresh)); } catch { /* private mode */ }
+  }
+
   /** Confirm the cookie with a read before sending queued edits. No SSE or session renewal. */
-  async backgroundPull(cold: boolean): Promise<'ok' | 'partial' | 'retry' | 'logout'> {
+  async backgroundPull(cold: boolean): Promise<'ok' | 'partial' | 'blocked' | 'retry' | 'logout'> {
     const cached = hadAuth();
     if (cached === undefined) return 'retry';
     if (cold) {
       if (!cached) return 'logout';
-      this.settings = loadSettings();
-      this.settingsDirty = settingsPending();
+      const cachedSettings = loadSettings();
+      this.settings = cachedSettings.value;
+      this.settingsBase = cachedSettings.base;
+      this.settingsDirty = cachedSettings.pending;
+      this.invalidSettings = !!cachedSettings.invalid;
       await this.loadLocal();
       this.auth = 'yes';
     }
@@ -747,7 +902,10 @@ class NoteStore {
     await this.flush(cold);
     if (this.auth === 'yes' && this.online) await this.syncSettings();
     if (!hadAuth() || this.auth !== 'yes') return hadAuth() === false ? 'logout' : 'retry';
-    return this.pending || this.settingsDirty || this.settingsError || this.storageError || !this.online ? 'partial' : 'ok';
+    const retryNotes = [...this.outboxIds].some(id => !this.rejected[id]);
+    const retrySettings = !this.settingsConflict && (this.settingsDirty || this.settingsError);
+    if (retryNotes || retrySettings || this.storageError || !this.online) return 'partial';
+    return this.pending || this.settingsConflict ? 'blocked' : 'ok';
   }
 
   private applyRemote(note: Note, force = false) {
@@ -885,51 +1043,75 @@ class NoteStore {
     return t('{imported} de {total} notas importadas do ColorNote.', { imported: res.imported, total: res.total });
   }
 
-  async importBackup(file: File): Promise<string> {
-    let data: unknown;
+  importProgress = $state('');
+  importError = $state('');
+  resumeImport = $state<(() => Promise<string>)>();
+
+  async importBackup(file: File, start = 0, imported = 0): Promise<string> {
+    if (this.importProgress) return this.importProgress;
+    const epoch = this.epoch;
+    this.resumeImport = undefined;
+    this.importError = '';
+    this.importProgress = t('A ler o backup…');
+    let batch = start;
+    let writing = false;
     try {
-      data = JSON.parse(await file.text());
-    } catch {
-      return t('O ficheiro não é um JSON válido.');
-    }
-    const notes = Array.isArray(data) ? data : (data as { notes?: unknown })?.notes;
-    if (!Array.isArray(notes)) return t('O ficheiro não parece ser um backup do Anotado.');
-    let imported = 0;
-    try {
+      let data: unknown;
+      try { data = JSON.parse(await file.text()); }
+      catch { return t('O ficheiro não é um JSON válido.'); }
+      const notes = Array.isArray(data) ? data : (data as { notes?: unknown })?.notes;
+      if (!Array.isArray(notes)) return t('O ficheiro não parece ser um backup do Anotado.');
       if (notes.some(note => note?.details) && !this.supportsDetails) {
         if (!await this.pull()) throw new Error('Offline');
         if (!this.supportsDetails) return t('Atualiza o servidor para a v1.6.0 para sincronizar esta nota.');
       }
-      // Leave space below the 20 MiB request limit. Each batch is atomic on the server.
-      let batch: string[] = [];
+      // Only retain ranges, not a second serialized copy of the entire backup.
+      const ranges: [number, number][] = [];
+      let first = 0;
       let size = 0;
-      const send = async () => {
-        const res = await api<{ imported: number }>('/api/import', {
-          method: 'POST', body: '{"notes":[' + batch.join(',') + ']}',
-        });
-        imported += res.imported;
-        batch = [];
-        size = 0;
-      };
-      for (const note of notes) {
-        const json = JSON.stringify(note);
-        const bytes = new Blob([json]).size + 1;
-        if (batch.length && size + bytes > 19 * 1024 * 1024) await send();
-        batch.push(json);
+      for (let i = 0; i < notes.length; i++) {
+        const bytes = new Blob([JSON.stringify(notes[i])]).size + 1;
+        if (bytes > 20 * 1024 * 1024 - 20) return t('A nota {n} excede o limite de importação.', { n: i + 1 });
+        if (i > first && size + bytes > 19 * 1024 * 1024) {
+          ranges.push([first, i]);
+          first = i;
+          size = 0;
+        }
         size += bytes;
       }
-      if (batch.length) await send();
-      await this.pull();
+      if (first < notes.length) ranges.push([first, notes.length]);
+      // One batch is already atomic. Preflight every batch before committing larger imports.
+      for (const validate of ranges.length > 1 ? [true, false] : [false]) {
+        writing = !validate;
+        for (batch = start; batch < ranges.length; batch++) {
+          if (epoch !== this.epoch || this.auth !== 'yes') return '';
+          const [from, to] = ranges[batch];
+          const counts = { n: batch + 1, total: ranges.length };
+          this.importProgress = validate ? t('A validar lote {n} de {total}', counts) : t('A importar lote {n} de {total}', counts);
+          const result = await api<{ imported: number; validated: number }>(validate ? '/api/import/validate' : '/api/import', {
+            method: 'POST', body: JSON.stringify({ notes: notes.slice(from, to) }), signal: AbortSignal.timeout(60000),
+          });
+          if (validate && result.validated !== to - from) throw new Error('Validation failed');
+          if (!validate) imported += result.imported;
+        }
+      }
+      if (epoch === this.epoch) await this.pull();
       return t('{imported} de {total} notas importadas.', { imported, total: notes.length });
     } catch (err) {
-      if (imported) {
-        await this.pull();
-        return t('{imported} de {total} notas importadas.', { imported, total: notes.length });
-      }
-      if (err instanceof HttpError && err.status === 400) return t('O backup contém dados inválidos.');
-      return t('Não foi possível importar (sem ligação?).');
+      if (epoch !== this.epoch) return '';
+      const reason = err instanceof HttpError ? err.message : t('Não foi possível importar (sem ligação?).');
+      const next = writing ? batch : start;
+      this.importError = t('Importação interrompida no lote {n}. Notas importadas confirmadas — {count}. {reason}',
+        { n: batch + 1, count: imported, reason });
+      if (!(err instanceof HttpError && [400, 413].includes(err.status)))
+        this.resumeImport = () => this.importBackup(file, next, imported);
+      if (imported) await this.pull();
+      return this.importError;
+    } finally {
+      this.importProgress = '';
     }
   }
+
 }
 
 export const store = new NoteStore();

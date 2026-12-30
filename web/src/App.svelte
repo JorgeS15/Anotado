@@ -122,6 +122,7 @@
       query = '';
       searchEl?.blur();
     } else if (colorFilter) colorFilter = null;
+    else if (filtered) filters = emptyDetails();
     else if (view !== 'notes') goTo('notes');
     else return false;
     return true;
@@ -509,8 +510,8 @@
   }
 
   function exportBackup() {
-    const data = { app: 'anotado', version: 1, exported_at: Date.now(), notes: all.map((n) => $state.snapshot(n)) };
-    download(`anotado-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data, null, 2), 'application/json');
+    const data = { app: 'anotado', version: 1, exported_at: Date.now(), notes: all };
+    download(`anotado-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data), 'application/json');
   }
 
   async function importBackup(e: Event) {
@@ -636,6 +637,22 @@
     </div>
   {/if}
 
+  {#if store.importProgress || store.importError}
+    <div class="update-bar" role="status">
+      <span>{store.importProgress || store.importError}</span>
+      {#if store.resumeImport}
+        <button onclick={async () => notify(await store.resumeImport!())}>{t('Retomar')}</button>
+      {/if}
+      {#if store.importError}
+        <button onclick={() => { store.importError = ''; store.resumeImport = undefined; }}>{t('Fechar')}</button>
+      {/if}
+    </div>
+  {/if}
+  {#if store.deleteConflict}
+    <button class="active-filter" onclick={() => store.dismissDeleteConflict()}>
+      {t('Eliminação cancelada. A nota mudou no servidor e foi recuperada.')} <Icon name="close" size={16} />
+    </button>
+  {/if}
   {#if library}
     <Organize filtering initial={filters} close={() => library = false}
       apply={value => { filters = { ...value, files: [] }; library = false; }} />

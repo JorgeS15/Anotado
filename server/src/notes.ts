@@ -104,6 +104,18 @@ function validateDetails(value: unknown): Details {
   };
 }
 
+const suffix = ' (conflito)';
+export function conflictTitle(title: string) {
+  const prefix = (title || 'Nota').slice(0, 1000 - suffix.length);
+  return prefix.replace(/[\uD800-\uDBFF]$/, '') + suffix;
+}
+
+// 1.6.0 appended a marker to an already full title. Keep all the original text.
+export function repairTitle(value: unknown) {
+  return typeof value === 'string' && value.length > 1000 && value.endsWith(suffix)
+    ? value.slice(0, -suffix.length) : value;
+}
+
 export function validateNote(input: unknown): Note {
   if (!input || typeof input !== 'object') throw new ValidationError('note must be an object');
   const n = input as Record<string, unknown>;
@@ -130,7 +142,7 @@ export function validateNote(input: unknown): Note {
     id: validateId(n.id),
     ...(n.details !== undefined && { details: validateDetails(n.details) }),
     type,
-    title: str(n.title, 'title', 1_000),
+    title: str(repairTitle(n.title), 'title', 1_000),
     content: str(n.content, 'content', MAX_TEXT),
     items,
     color,
@@ -202,4 +214,29 @@ export function validateSettings(input: unknown): Settings {
   const order = (input as Record<string, unknown>).order ?? [];
   if (!Array.isArray(order) || order.length > MAX_ORDER) throw new ValidationError('order must be a list of note ids');
   return { color_names, templates: templates.map(validateTemplate), order: [...new Set(order.map(validateId))] };
+}
+
+/** Compare each edit with the last common base. A missing key represents deletion. */
+export function mergeSettings(base: Settings, local: Settings, remote: Settings): Settings | null {
+  let conflict = false;
+  function choose<T>(before: T, mine: T, theirs: T): T {
+    const equal = (a: T, b: T) => JSON.stringify(a) === JSON.stringify(b);
+    if (equal(mine, before)) return theirs;
+    if (!equal(theirs, before) && !equal(theirs, mine)) conflict = true;
+    return mine;
+  }
+  const color_names: Settings['color_names'] = {};
+  for (const key of COLORS) {
+    const name = choose(base.color_names[key], local.color_names[key], remote.color_names[key]);
+    if (name) color_names[key] = name;
+  }
+  const templates: Template[] = [];
+  const ids = new Set([...remote.templates, ...local.templates].map(t => t.id));
+  for (const id of ids) {
+    const find = (s: Settings) => s.templates.find(t => t.id === id);
+    const template = choose(find(base), find(local), find(remote));
+    if (template) templates.push(template);
+  }
+  const order = choose(base.order, local.order, remote.order);
+  return conflict ? null : validateSettings({ color_names, templates, order });
 }

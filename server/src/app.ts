@@ -15,6 +15,7 @@ import { ColorNoteError, colorFor, noteIdFor, parseColorNote, type ColorNoteReco
 import { sameContent, type Store } from './db.ts';
 import {
   DEFAULT_SETTINGS,
+  mergeSettings,
   ValidationError,
   validateId,
   validateNote,
@@ -398,12 +399,21 @@ export function createApp({
     return c.json({ ok: true });
   });
 
-  app.get('/api/notes', (c) => c.json({ notes: store.all(), noteDetails: true, now: Date.now() }));
+  app.get('/api/notes', (c) => {
+    const generation = store.getMeta('notes-generation');
+    const unchanged = !!generation && c.req.header('X-Notes-Generation') === generation;
+    c.header('Cache-Control', 'no-store');
+    return c.json({
+      ...(unchanged ? { unchanged: true } : { notes: store.all() }),
+      generation, guardedDeletes: true, noteDetails: true, now: Date.now(),
+    });
+  });
 
   app.put('/api/notes/:id', async (c) => {
     const body = await c.req.json();
     const note = validateNote(body);
     if (note.id !== c.req.param('id')) throw new ValidationError('id mismatch');
+    if (store.wasRemoved(note.id)) return c.json({ error: 'note removed' }, 410);
     // Devices on an older version don't send reminders: keep the one the note has.
     if (!('details' in body)) note.details = store.get(note.id)?.details;
     if (!('reminder_at' in body)) note.reminder_at = store.get(note.id)?.reminder_at ?? null;
@@ -434,7 +444,15 @@ export function createApp({
 
   app.delete('/api/notes/:id', (c) => {
     const id = validateId(c.req.param('id'));
-    if (store.delete(id)) broadcast({ type: 'delete', id });
+    const base = c.req.header('X-Note-Revision');
+    const current = store.transaction(() => {
+      const note = store.get(id);
+      if (note && (note.deleted_at === null || base !== String(note.updated_at))) return note;
+      store.delete(id);
+      return null;
+    });
+    if (current) return c.json({ error: 'note changed', note: current }, 409);
+    broadcast({ type: 'delete', id });
     return c.json({ ok: true });
   });
 
@@ -508,7 +526,14 @@ export function createApp({
   app.get('/api/settings', (c) => c.json(readSettings()));
 
   app.put('/api/settings', async (c) => {
-    const settings = validateSettings(await c.req.json());
+    const body = await c.req.json();
+    const local = validateSettings(body);
+    const current = readSettings();
+    // Older clients cannot establish which fields changed. Refuse ambiguous replacements.
+    const settings = body.base === undefined
+      ? (!store.getMeta('settings') || JSON.stringify(local) === JSON.stringify(current) ? local : null)
+      : mergeSettings(validateSettings(body.base), local, current);
+    if (!settings) return c.json({ error: 'settings conflict', settings: current }, 409);
     store.setMeta('settings', JSON.stringify(settings));
     broadcast({ type: 'settings', settings });
     return c.json(settings);
@@ -575,7 +600,8 @@ export function createApp({
           current.color === note.color &&
           current.pinned === note.pinned &&
           current.archived === note.archived &&
-          current.deleted_at === note.deleted_at;
+          current.deleted_at === note.deleted_at &&
+          (current.reminder_at ?? null) === (note.reminder_at ?? null);
         if (same) continue;
         const updated_at = Math.max(now, (current?.updated_at ?? 0) + 1);
         store.upsert({ ...note, updated_at }, { client: 'restore', forceVersion: true }, now);
@@ -593,10 +619,17 @@ export function createApp({
     return c.json({ app: 'anotado', version: 1, exported_at: Date.now(), notes: store.all() });
   });
 
-  app.post('/api/import', async (c) => {
+  app.on('POST', ['/api/import', '/api/import/validate'], async (c) => {
     const body = await c.req.json();
     if (!body || !Array.isArray(body.notes)) throw new ValidationError('expected { notes: [...] }');
-    const notes = body.notes.map(validateNote);
+    const notes = body.notes.map((raw: unknown, index: number) => {
+      try { return validateNote(raw); }
+      catch (err) {
+        if (err instanceof ValidationError) throw new ValidationError('Note ' + (index + 1) + ': ' + err.message);
+        throw err;
+      }
+    });
+    if (c.req.path === '/api/import/validate') return c.json({ validated: notes.length });
     const imported = store.transaction(
       () => notes.filter((n: Note) => store.upsert(n, { client: 'import' }).applied).length,
     );

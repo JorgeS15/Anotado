@@ -147,6 +147,18 @@ from the background. The lock hides note titles in alerts. It does not replace s
 encrypt the database. Back dismisses the active menu, dialog or editor first. Android handles
 external links in a separate app.
 
+### Updating to v1.6.1
+
+Back up and sync pending edits before updating the server, then update all clients.
+The server retains IDs of permanently deleted notes without their contents. This protects deletions
+made after the upgrade. Explicit imports and restores can recover the original ID. A stale deletion
+brings back the server version for review. Older clients may have deletes and settings changes refused.
+
+Open the cloud icon to check uploads and failures, resolve conflicting settings or save a local edit to
+a deleted note as a new copy. A settings conflict choice applies to the entire shared configuration.
+Edit a rejected note or manually sync to retry. Large imports validate every batch before writing.
+Keep the app open and the file available to resume after a network failure. Confirmed batches are retained.
+
 ### Organizing and editing notes in v1.6.0
 
 Back up your data and update the server first. Notes with unsupported fields stay queued locally.

@@ -5,6 +5,23 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
 ## [Unreleased]
 
+## [1.6.1] - 2026-12-30
+
+### Proteção dos dados
+
+- Uma eliminação definitiva só avança se a nota continuar no lixo com a revisão esperada. A app recupera a versão alterada noutro dispositivo. Se uma edição chegar depois da eliminação, podes guardá-la como nova cópia.
+- Corrigido o restauro de lembretes e dos títulos de conflito demasiado longos nos backups da v1.6.0.
+- A remoção de anexos sincronizados guarda uma versão mesmo dentro dos dez minutos entre revisões. Também podes anular a remoção no editor.
+- Desfazer e Refazer respeitam alterações remotas. A conversão entre texto e lista valida os limites antes de mudar a nota.
+
+### Sincronização e importação
+
+- As definições offline são combinadas por cor, modelo e ordem. Podes escolher a versão a manter se ambos os dispositivos mudarem o mesmo campo.
+- As consultas sem alterações evitam repetir a transferência das notas e anexos. Uma nota recusada fica no dispositivo e deixa de bloquear o envio das restantes.
+- A importação de vários lotes valida todos antes de gravar, mostra o progresso e permite retomar uma interrupção de rede com a app aberta.
+
+Atualiza primeiro o servidor e depois os clientes. Até atualizares, as eliminações sem revisão e alterações ambíguas das definições ficam bloqueadas.
+
 ## [1.6.0] - 2026-12-29
 
 ### Novidades

@@ -9,13 +9,21 @@ import android.view.WindowManager
 import android.webkit.*
 import android.widget.EditText
 import android.widget.Toast
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import org.json.JSONObject
+
+/** Keep only the payload, never the activity, across a change of configuration. */
+class ExportState : ViewModel() {
+    var pending: Payload? = null
+    data class Payload(val text: String, val binary: Boolean)
+}
 
 /** Only installed on the interactive, packaged page. No filesystem permissions. */
 class Documents(private val host: SetupActivity, private val active: () -> Boolean) : WebChromeClient() {
     private var dialog: AlertDialog? = null
     private var chooser: ValueCallback<Array<Uri>>? = null
-    private var pending: ByteArray? = null
+    private val exports by lazy { ViewModelProvider(host)[ExportState::class.java] }
     private var preview: WebView? = null
 
     private fun message(id: Int) = Toast.makeText(host, id, Toast.LENGTH_LONG).show()
@@ -43,13 +51,20 @@ class Documents(private val host: SetupActivity, private val active: () -> Boole
     fun result(request: Int, uri: Uri?) {
         if (request == OPEN) return selected(uri)
         if (request != SAVE) return
-        val text = pending
-        pending = null
-        if (uri != null && text != null) {
+        val payload = exports.pending
+        exports.pending = null
+        if (uri != null && payload == null) return message(R.string.document_error)
+        if (uri != null && payload != null) {
             Thread {
                 val status = try {
                     require(uri.scheme == "content")
-                    checkNotNull(host.contentResolver.openOutputStream(uri, "wt")).use { it.write(text) }
+                    checkNotNull(host.contentResolver.openOutputStream(uri, "wt")).use { stream ->
+                        if (payload.binary) {
+                            stream.write(android.util.Base64.decode(payload.text, android.util.Base64.DEFAULT))
+                        } else {
+                            stream.bufferedWriter().use { it.write(payload.text) }
+                        }
+                    }
                     R.string.document_saved
                 } catch (_: Exception) { R.string.document_error }
                 host.runOnUiThread { if (!host.isDestroyed) message(status) }
@@ -63,20 +78,20 @@ class Documents(private val host: SetupActivity, private val active: () -> Boole
     }
 
     fun save(payload: String) {
-        if (pending != null) return
+        if (exports.pending != null) return
         try {
             val data = JSONObject(payload)
             val name = data.getString("name")
             val type = data.getString("type")
-            pending = when (type) {
-                "application/json", "text/markdown" -> data.getString("text").toByteArray()
-                "application/octet-stream" -> android.util.Base64.decode(data.getString("base64"), android.util.Base64.DEFAULT)
+            exports.pending = when (type) {
+                "application/json", "text/markdown" -> ExportState.Payload(data.getString("text"), false)
+                "application/octet-stream" -> ExportState.Payload(data.getString("base64"), true)
                 else -> return
             }
             host.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, name), SAVE)
         } catch (_: Exception) {
-            pending = null
+            exports.pending = null
             message(R.string.document_error)
         }
     }
@@ -142,7 +157,7 @@ class Documents(private val host: SetupActivity, private val active: () -> Boole
         dismissDialog()
         chooser?.onReceiveValue(null)
         chooser = null
-        pending = null
+        if (!host.isChangingConfigurations && !host.isDestroyed) exports.pending = null
         preview?.destroy()
         preview = null
     }

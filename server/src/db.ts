@@ -4,7 +4,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { SessionRecord, SessionStore } from './auth.ts';
 import type { PasskeyRecord, PasskeyStore } from './passkeys.ts';
-import type { Note } from './notes.ts';
+import { conflictTitle, repairTitle, type Note } from './notes.ts';
 
 interface NoteRow {
   id: string;
@@ -53,7 +53,7 @@ function fromRow(row: NoteRow): Note {
   return {
     id: row.id,
     type: row.type as Note['type'],
-    title: row.title,
+    title: repairTitle(row.title) as string,
     content: row.content,
     items: JSON.parse(row.items),
     color: row.color as Note['color'],
@@ -104,6 +104,7 @@ export class Store implements SessionStore, PasskeyStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS removed_notes (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
@@ -116,6 +117,13 @@ export class Store implements SessionStore, PasskeyStore {
       );
       CREATE INDEX IF NOT EXISTS note_versions_note ON note_versions (note_id, saved_at);
     `);
+    // Change the cache validator atomically, including after automatic trash cleanup.
+    for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS generation_${op} AFTER ${op} ON notes BEGIN
+        INSERT INTO meta(key,value) VALUES ('notes-generation',hex(randomblob(16)))
+        ON CONFLICT(key) DO UPDATE SET value=excluded.value; END`);
+    }
+    if (!this.getMeta('notes-generation')) this.setMeta('notes-generation', randomUUID());
     const columns = this.db.prepare('PRAGMA table_info(notes)').all() as { name: string }[];
     if (!columns.some((c) => c.name === 'details')) this.db.exec('ALTER TABLE notes ADD COLUMN details TEXT');
     if (!columns.some((c) => c.name === 'last_client')) {
@@ -207,6 +215,7 @@ export class Store implements SessionStore, PasskeyStore {
     return this.transaction(() => {
       const existing = this.get(note.id);
       if (!existing) {
+        this.db.prepare('DELETE FROM removed_notes WHERE id = ?').run(note.id);
         this.write(note, client);
         return { note, applied: true };
       }
@@ -225,7 +234,7 @@ export class Store implements SessionStore, PasskeyStore {
         conflict = {
           ...loser,
           id: randomUUID(),
-          title: `${loser.title || 'Nota'} (conflito)`,
+          title: conflictTitle(loser.title),
           pinned: false,
           archived: false,
           deleted_at: null,
@@ -236,25 +245,39 @@ export class Store implements SessionStore, PasskeyStore {
       }
       if (!applied) return { note: existing, applied: false, conflict };
 
-      if (!sameContent(existing, incoming)) this.saveVersion(existing, now, options.forceVersion);
+      // Restoring and trashing in the same millisecond must invalidate a pending delete.
+      if (incoming.updated_at === existing.updated_at && (incoming.deleted_at !== existing.deleted_at ||
+          incoming.reminder_at !== existing.reminder_at || incoming.color !== existing.color ||
+          incoming.archived !== existing.archived || incoming.pinned !== existing.pinned ||
+          !sameContent(existing, incoming))) incoming.updated_at++;
+      const removedFile = existing.details?.files.some(old =>
+        !incoming.details?.files.some(file => file.name === old.name && file.data === old.data));
+      if (!sameContent(existing, incoming)) this.saveVersion(existing, now, options.forceVersion || removedFile);
       this.write(incoming, client);
       return { note: incoming, applied: true, conflict };
     });
   }
 
+  wasRemoved(id: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM removed_notes WHERE id = ?').get(id);
+  }
+
   delete(id: string): boolean {
-    this.db.prepare('DELETE FROM note_versions WHERE note_id = ?').run(id);
-    return this.db.prepare('DELETE FROM notes WHERE id = ?').run(id).changes > 0;
+    return this.transaction(() => {
+      this.db.prepare('INSERT OR IGNORE INTO removed_notes(id) VALUES (?)').run(id);
+      this.db.prepare('DELETE FROM note_versions WHERE note_id = ?').run(id);
+      return this.db.prepare('DELETE FROM notes WHERE id = ?').run(id).changes > 0;
+    });
   }
 
   /** Permanently removes notes that have been in the trash since before `before`. */
   purgeTrash(before: number): string[] {
-    const rows = this.db
-      .prepare('DELETE FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ? RETURNING id')
-      .all(before) as unknown as { id: string }[];
-    const ids = rows.map((r) => r.id);
-    for (const id of ids) this.db.prepare('DELETE FROM note_versions WHERE note_id = ?').run(id);
-    return ids;
+    return this.transaction(() => {
+      const rows = this.db.prepare('SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at < ?')
+        .all(before) as unknown as { id: string }[];
+      for (const { id } of rows) this.delete(id);
+      return rows.map(row => row.id);
+    });
   }
 
   // --- Reminders -------------------------------------------------------------
@@ -371,7 +394,7 @@ export class Store implements SessionStore, PasskeyStore {
     const rows = this.db
       .prepare('SELECT id, note_id, saved_at, data FROM note_versions WHERE note_id = ? ORDER BY saved_at DESC, id DESC')
       .all(noteId) as unknown as { id: number; note_id: string; saved_at: number; data: string }[];
-    return rows.map((r) => ({ id: r.id, note_id: r.note_id, saved_at: r.saved_at, note: JSON.parse(r.data) }));
+    return rows.map((r) => ({ id: r.id, note_id: r.note_id, saved_at: r.saved_at, note: JSON.parse(r.data, (key, value) => key === 'title' ? repairTitle(value) : value) }));
   }
 
   version(noteId: string, versionId: number): NoteVersion | undefined {

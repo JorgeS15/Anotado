@@ -152,3 +152,75 @@ test('outbox write failure is visible and retry preserves the edit', async ({ pa
   await expect.poll(async () => (await serverNotes(page)).some(n => n.title === 'Falha de armazenamento')).toBe(true);
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
+
+
+test('undo cannot replace a newer remote text and refuses oversized conversions @mobile', async ({page}) => {
+  await login(page);
+  const title = 'Revisões ' + Date.now();
+  await createTextNote(page, title, 'inicial');
+  const note = card(page, title);
+  const id = await note.getAttribute('data-note');
+  await note.click();
+  const body = page.locator('textarea.content');
+  const saved = page.waitForResponse(r => r.url().endsWith('/notes/' + id) && r.request().method() === 'PUT');
+  await body.fill('local');
+  await saved;
+  const undo = page.getByTitle('Desfazer', {exact:true});
+  await expect(undo).toBeEnabled();
+  const notes = (await (await page.request.get('/api/notes')).json()).notes;
+  const local = notes.find((n: {id:string}) => n.id === id);
+  const remote = { ...local, content: 'remoto', synced: local.updated_at, updated_at: local.updated_at + 1 };
+  expect((await page.request.put('/api/notes/' + id, {data:remote, headers:{'X-Client-Id':'other'}})).ok()).toBe(true);
+  await expect(body).toHaveValue('remoto');
+  await expect(undo).toBeDisabled();
+  await body.press('Control+z');
+  await expect(body).toHaveValue('remoto');
+  const text = 'x'.repeat(10001);
+  await body.fill(text);
+  await page.getByTitle('Mais opções', {exact:true}).click();
+  await page.getByText('Converter em checklist').click();
+  await expect(body).toHaveValue(text);
+  await expect(page.getByText(/A lista excederia/)).toBeVisible();
+});
+
+test('a malformed pending settings cache never uploads empty defaults', async ({page}) => {
+  await login(page);
+  await page.evaluate(() => {
+    localStorage.setItem('anotado:settings', '{');
+    localStorage.setItem('anotado:settings-pending','1');
+  });
+  let writes = 0;
+  page.on('request', r => { if (r.url().endsWith('/api/settings') && r.method() === 'PUT') writes++; });
+  const result = page.waitForResponse(r => r.url().endsWith('/api/settings'));
+  await page.reload();
+  await result;
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('anotado:settings-pending'))).toBeNull();
+  expect(writes).toBe(0);
+});
+
+test('the app can resume only the interrupted batch after preflighting all batches', async ({page}) => {
+  test.setTimeout(90000);
+  await login(page);
+  const files = Array.from({length:4}, (_,i) => ({
+    id: 'bulk' + i, updated_at: 1, details: { files: [{name:'a.txt',type:'text/plain',data:'YWFh'.repeat(1300000)}] },
+  }));
+  const events: string[] = [];
+  let fail = true;
+  await page.route('**/api/import**', async route => {
+    const validate = route.request().url().endsWith('/validate');
+    const notes = route.request().postDataJSON().notes;
+    events.push((validate ? 'check' : 'send') + notes.length);
+    if (!validate && notes.length === 1 && fail) {
+      fail = false;
+      await route.fulfill({ status:503, json:{error:'temporário'} });
+    } else await route.fulfill({ json:{validated:notes.length, imported:notes.length} });
+  });
+  await page.locator('header input[type=file]').setInputFiles({
+    name:'backup.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({notes:files})),
+  });
+  await expect(page.locator('.update-bar').filter({ hasText: 'temporário' })).toBeVisible({timeout:30000});
+  expect(events).toEqual(['check3','check1','send3','send1']);
+  await page.getByText('Retomar',{exact:true}).click();
+  await expect(page.getByText('4 de 4 notas importadas.',{exact:true})).toBeVisible({timeout:30000});
+  expect(events).toEqual(['check3','check1','send3','send1','check1','send1']);
+});
