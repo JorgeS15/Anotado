@@ -74,3 +74,38 @@ test('a server without note details cannot discard pending attachments', async (
   await page.locator('.search input').fill('pending.txt');
   await expect(page.locator('.card')).toHaveCount(1);
 });
+
+test('reopen and restore a cached attachment offline after removing it', async ({page}) => {
+  await login(page);
+  const title = 'Recuperar ' + Date.now();
+  await createTextNote(page, title, 'única');
+  await card(page, title).click();
+  const editor = page.locator('.editor');
+  const saved = () => page.waitForResponse(r => r.url().includes('/api/notes/') && r.request().method() === 'PUT');
+  const attached = saved();
+  await editor.getByTitle('Pesquisar na nota').click();
+  await editor.getByPlaceholder('Pesquisar na nota').fill('unica');
+  await expect(editor.locator('.tools small')).toContainText('/1');
+  await editor.getByTitle('Fechar pesquisa').click();
+  await editor.locator('input[type=file]').setInputFiles({
+    name: 'original.txt', mimeType: 'text/plain', buffer: Buffer.from('original'),
+  });
+  await attached;
+  page.once('dialog', d => d.accept());
+  const removed = saved();
+  await editor.getByTitle('Remover anexo').click();
+  await removed;
+  const history = async () => {
+    await page.click('header button[title="Mais opções"]');
+    await page.locator('.panel .item', { hasText: 'Histórico' }).click();
+    await page.locator('.version .row').first().click();
+    await expect(page.locator('.version .detail')).toContainText('original.txt');
+  };
+  await history();
+  await page.context().setOffline(true);
+  await page.reload();
+  await card(page, title).click();
+  await history();
+  await page.click('text=Restaurar esta versão');
+  await expect(editor.locator('.file')).toContainText('original.txt');
+});

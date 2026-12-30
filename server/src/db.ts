@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { SessionRecord, SessionStore } from './auth.ts';
@@ -117,12 +117,10 @@ export class Store implements SessionStore, PasskeyStore {
       );
       CREATE INDEX IF NOT EXISTS note_versions_note ON note_versions (note_id, saved_at);
     `);
-    // Change the cache validator atomically, including after automatic trash cleanup.
-    for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
-      this.db.exec(`CREATE TRIGGER IF NOT EXISTS generation_${op} AFTER ${op} ON notes BEGIN
-        INSERT INTO meta(key,value) VALUES ('notes-generation',hex(randomblob(16)))
-        ON CONFLICT(key) DO UPDATE SET value=excluded.value; END`);
-    }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS attachments (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, generation TEXT UNIQUE, id TEXT);
+    `);
     if (!this.getMeta('notes-generation')) this.setMeta('notes-generation', randomUUID());
     const columns = this.db.prepare('PRAGMA table_info(notes)').all() as { name: string }[];
     if (!columns.some((c) => c.name === 'details')) this.db.exec('ALTER TABLE notes ADD COLUMN details TEXT');
@@ -157,16 +155,91 @@ export class Store implements SessionStore, PasskeyStore {
         created_at INTEGER NOT NULL
       );
     `);
+    this.transaction(() => {
+      if (!this.getMeta('attachment-schema')) {
+        // Keep migration bounded by one note, without creating history or changing timestamps.
+        for (const table of ['notes', 'note_versions']) {
+          const field = table === 'notes' ? 'details' : 'data';
+          const ids = this.db.prepare(`SELECT id FROM ${table} WHERE ${field} LIKE '%"data":%'`).all();
+          const query = this.db.prepare(`SELECT ${field} AS payload FROM ${table} WHERE id=?`);
+          const update = this.db.prepare(`UPDATE ${table} SET ${field}=? WHERE id=?`);
+          for (const { id } of ids) {
+            const value = JSON.parse(query.get(id)!.payload as string);
+            const packed = this.pack(table === 'notes' ? { details: value } as Note : value);
+            update.run(JSON.stringify(table === 'notes' ? packed.details : packed), id);
+          }
+        }
+        this.setMeta('attachment-schema', '1');
+      }
+      for (const op of ['INSERT', 'UPDATE', 'DELETE']) {
+        this.db.exec(`DROP TRIGGER IF EXISTS generation_${op};
+          CREATE TRIGGER generation_${op} AFTER ${op} ON notes BEGIN
+            INSERT INTO meta(key,value) VALUES ('notes-generation',hex(randomblob(16)))
+              ON CONFLICT(key) DO UPDATE SET value=excluded.value;
+            INSERT INTO changes(generation,id) SELECT value,${op === 'DELETE' ? 'OLD' : 'NEW'}.id
+              FROM meta WHERE key='notes-generation';
+            DELETE FROM changes WHERE seq <= last_insert_rowid()-4096;
+          END`);
+      }
+      this.db.prepare("INSERT OR IGNORE INTO changes(generation) SELECT value FROM meta WHERE key='notes-generation'").run();
+    });
   }
 
-  all(): Note[] {
+  private pack(note: Note) {
+    if (!note.details?.files.length) return note;
+    const files = note.details.files.map(({ name, type, data }) => {
+      const blob = createHash('sha256').update(data, 'base64').digest('hex');
+      this.db.prepare('INSERT OR IGNORE INTO attachments VALUES (?,?)').run(blob, data);
+      return { name, type, blob };
+    });
+    return { ...note, details: { ...note.details, files } };
+  }
+
+  attachment(id: string) {
+    return this.db.prepare('SELECT data FROM attachments WHERE id=?').get(id)?.data as string | undefined;
+  }
+
+  private expand(note: Note) {
+    for (const file of note.details?.files ?? []) {
+      if ('blob' in file) {
+        const data = this.attachment(String(file.blob));
+        if (!data) throw new Error('Missing attachment');
+        delete file.blob;
+        file.data = data;
+      }
+    }
+    return note;
+  }
+
+  collectAttachments() {
+    this.db.exec(`DELETE FROM attachments WHERE id NOT IN (
+      SELECT files.value ->> 'blob' FROM notes, json_each(notes.details,'$.files') files
+      UNION SELECT files.value ->> 'blob' FROM note_versions, json_each(note_versions.data,'$.details.files') files
+    )`);
+  }
+
+  syncSince(generation?: string) {
+    const cursor = generation && this.db.prepare('SELECT seq FROM changes WHERE generation=?').get(generation);
+    if (!cursor) return { notes: this.all(false) };
+    const ids = this.db.prepare('SELECT DISTINCT id FROM changes WHERE seq>? AND id IS NOT NULL').all(cursor.seq);
+    const notes: Note[] = [];
+    const removed: string[] = [];
+    for (const { id } of ids) {
+      const note = this.get(id as string, false);
+      if (note) notes.push(note);
+      else removed.push(id as string);
+    }
+    return { notes, removed };
+  }
+
+  all(inline = true): Note[] {
     const rows = this.db.prepare('SELECT * FROM notes ORDER BY updated_at DESC').all() as unknown as NoteRow[];
-    return rows.map(fromRow);
+    return rows.map(row => inline ? this.expand(fromRow(row)) : fromRow(row));
   }
 
-  get(id: string): Note | undefined {
+  get(id: string, inline = true): Note | undefined {
     const row = this.db.prepare('SELECT * FROM notes WHERE id = ?').get(id) as unknown as NoteRow | undefined;
-    return row ? fromRow(row) : undefined;
+    if (row) return inline ? this.expand(fromRow(row)) : fromRow(row);
   }
 
   private lastClient(id: string): string | null {
@@ -201,7 +274,7 @@ export class Store implements SessionStore, PasskeyStore {
         note.updated_at,
         client,
         note.reminder_at ?? null,
-        note.details ? JSON.stringify(note.details) : null,
+        note.details ? JSON.stringify(this.pack(note).details) : null,
       );
   }
 
@@ -381,7 +454,7 @@ export class Store implements SessionStore, PasskeyStore {
     if (!force && last && now - last.saved_at < VERSION_INTERVAL) return;
     this.db
       .prepare('INSERT INTO note_versions (note_id, saved_at, data) VALUES (?, ?, ?)')
-      .run(note.id, now, JSON.stringify(note));
+      .run(note.id, now, JSON.stringify(this.pack(note)));
     this.db
       .prepare(
         `DELETE FROM note_versions WHERE note_id = ? AND id NOT IN
@@ -390,15 +463,18 @@ export class Store implements SessionStore, PasskeyStore {
       .run(note.id, note.id, MAX_VERSIONS);
   }
 
-  versions(noteId: string): NoteVersion[] {
+  versions(noteId: string, before = Number.MAX_SAFE_INTEGER, limit = MAX_VERSIONS, inline = true): NoteVersion[] {
     const rows = this.db
-      .prepare('SELECT id, note_id, saved_at, data FROM note_versions WHERE note_id = ? ORDER BY saved_at DESC, id DESC')
-      .all(noteId) as unknown as { id: number; note_id: string; saved_at: number; data: string }[];
-    return rows.map((r) => ({ id: r.id, note_id: r.note_id, saved_at: r.saved_at, note: JSON.parse(r.data, (key, value) => key === 'title' ? repairTitle(value) : value) }));
+      .prepare('SELECT id, note_id, saved_at, data FROM note_versions WHERE note_id = ? AND id < ? ORDER BY id DESC LIMIT ?')
+      .all(noteId, before, limit) as unknown as { id: number; note_id: string; saved_at: number; data: string }[];
+    return rows.map(({ data, ...row }) => {
+      const note = JSON.parse(data, (key, value) => key === 'title' ? repairTitle(value) : value);
+      return { ...row, note: inline ? this.expand(note) : note };
+    });
   }
 
   version(noteId: string, versionId: number): NoteVersion | undefined {
-    return this.versions(noteId).find((v) => v.id === versionId);
+    return this.versions(noteId, versionId + 1, 1).find((v) => v.id === versionId);
   }
 
   // --- Meta ------------------------------------------------------------------

@@ -17,7 +17,7 @@ export function highlight(text: string, query: string): Segment[] {
   chars.forEach((ch, i) => {
     for (const unit of normalize(ch)) {
       norm += unit;
-      origin.push(i);
+      for (let j = 0; j < unit.length; j++) origin.push(i);
     }
   });
 
@@ -26,7 +26,7 @@ export function highlight(text: string, query: string): Segment[] {
   let from = norm.indexOf(q);
   while (from !== -1) {
     const start = origin[from];
-    const end = origin[from + q.length - 1] + 1;
+    const end = origin[from + q.length] ?? chars.length;
     if (start > cursor) segments.push({ text: chars.slice(cursor, start).join(''), match: false });
     segments.push({ text: chars.slice(start, end).join(''), match: true });
     cursor = end;

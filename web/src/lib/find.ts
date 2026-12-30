@@ -1,13 +1,19 @@
+import { highlight } from './highlight';
 import type { Note } from './types';
 
 export function findMatches(note: Note, query: string) {
   if (!query) return [];
-  const pattern = new RegExp(query.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&'), 'giu');
   const fields = [{ selector: '.title', text: note.title }, ...(note.type === 'text'
     ? [{ selector: '.content', text: note.content }]
     : note.items.map(item => ({ selector: '[data-item="' + CSS.escape(item.id) + '"]', text: item.text })))];
-  return fields.flatMap(({ selector, text }) =>
-    Array.from(text.matchAll(pattern), match => ({ selector, start: match.index!, end: match.index! + match[0].length })));
+  return fields.flatMap(({ selector, text }) => {
+    let end = 0;
+    return highlight(text, query).flatMap(segment => {
+      const start = end;
+      end += segment.text.length;
+      return segment.match ? [{ selector, start, end }] : [];
+    });
+  });
 }
 
 export function revealField(field: HTMLInputElement | HTMLTextAreaElement, start: number, end: number) {

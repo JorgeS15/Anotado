@@ -7,15 +7,16 @@
   let {
     title,
     onclose,
+    fullscreen = false,
     children,
-  }: { title: string; onclose: () => void; children: Snippet } = $props();
+  }: { fullscreen?: boolean; title: string; onclose: () => void; children: Snippet } = $props();
 
   let sheet: HTMLElement;
 
   onMount(() => trapFocus(sheet, onclose));
 </script>
 
-<div class="backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
+<div class="backdrop" class:fullscreen role="presentation" onclick={(e) => e.target === e.currentTarget && onclose()}>
   <div class="sheet" role="dialog" aria-modal="true" aria-label={title} bind:this={sheet}>
     <header>
       <h2>{title}</h2>
@@ -39,6 +40,11 @@
     padding: 16px;
     animation: fade 0.12s ease;
   }
+
+  .fullscreen { padding:0 }
+  .fullscreen .sheet { width:100%; height:100%; max-height:100%; border-radius:0 }
+  .fullscreen h2 { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .fullscreen .content { flex:1; display:flex; flex-direction:column; gap:12px; align-items:center }
 
   .sheet {
     width: min(600px, 100%);

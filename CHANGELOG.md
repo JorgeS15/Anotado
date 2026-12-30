@@ -5,6 +5,16 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-30
+
+- Contas privadas opcionais no mesmo servidor com `ANOTADO_USERS`. A conta existente mantém a base de dados e a palavra-passe.
+- Migração automática de anexos para armazenamento por conteúdo em cada conta. As notas e o histórico passam a referenciar o ficheiro. Os backups JSON continuam autónomos.
+- Sincronização incremental de edições e eliminações, com recuperação por cópia completa quando necessário. O WorkManager evita carregar todos os anexos em memória.
+- Histórico em páginas de dez versões. Restauro offline das versões consultadas cujos anexos estão no dispositivo.
+- Pré-visualização de imagens em ecrã inteiro, espaço disponível, formatos e progresso de leitura. Pesquisa na nota sem distinguir acentos e ferramentas em várias linhas.
+- Contagens e mudança de nome de pastas e etiquetas em várias notas. Filtro **Sem pasta**.
+- O Android recupera lembretes recebidos com até 24 horas de atraso e conserva o estado de entrega da agenda.
+
 ## [1.6.1] - 2026-12-30
 
 ### Proteção dos dados

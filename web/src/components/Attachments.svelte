@@ -8,12 +8,18 @@
   import Icon from './Icon.svelte';
 
   let { note, changed, notify }: { note: Note; changed: () => void; notify: (message: string, undo?: () => void) => void } = $props();
+  import Sheet from './Sheet.svelte';
+  let preview = $state<Attachment>();
+  let progress = $state<number>();
   let picker: HTMLInputElement;
   let reader: FileReader | undefined;
   const bytes = $derived((note.details?.files ?? []).reduce((total, f) =>
     total + Math.floor(f.data.length * 3 / 4) - (f.data.endsWith('==') ? 2 : f.data.endsWith('=') ? 1 : 0), 0));
-  onDestroy(() => reader?.abort());
-  export function choose() { picker.click(); }
+  onDestroy(() => {
+    if (reader?.readyState === FileReader.LOADING) reader.abort();
+  });
+  let choosing = $state(false);
+  export function choose() { choosing = true; }
 
   function add(file?: File) {
     if (!file || reader?.readyState === FileReader.LOADING) return;
@@ -25,9 +31,13 @@
       return notify(t('Limite por nota de 10 anexos e 4 MiB no total.'));
     const target = note;
     reader = new FileReader();
+    progress = 0;
+    reader.onprogress = e => progress = Math.round(e.loaded / file.size * 100);
+    reader.onloadend = () => progress = undefined;
+    reader.onabort = () => notify(t('Leitura interrompida. Volta a anexar o ficheiro.'));
     reader.onerror = () => notify(t('Não foi possível ler o ficheiro.'));
     reader.onload = () => {
-      if (target !== note || note.deleted_at != null) return;
+      if (target !== note || note.deleted_at != null) return notify(t('Leitura interrompida. Volta a anexar o ficheiro.'));
       const data = String(reader?.result).split(',')[1];
       note.details ??= emptyDetails();
       note.details.files.push({ name:file.name.trim(), type, data });
@@ -61,14 +71,31 @@
   }
 </script>
 
-{#if bytes}
-  <small>{t('Anexos')} · {Math.ceil(bytes / 1024)} / 4096 KiB</small>
+{#if choosing}
+  <Sheet title={t('Anexar ficheiro')} onclose={() => choosing = false}>
+    <p>{4096 - Math.ceil(bytes / 1024)} KiB {t('disponíveis')} · {note.details?.files.length ?? 0}/10</p>
+    <p>PNG, JPEG, GIF, WebP, PDF, TXT, CSV, DOCX, XLSX, PPTX, ODT, ODS</p>
+    <button class="btn" disabled={bytes >= 4194304 || note.details?.files.length === 10}
+      onclick={() => { choosing = false; picker.click(); }}>{t('Escolher ficheiro')}</button>
+  </Sheet>
+{/if}
+{#if preview}
+  <Sheet fullscreen title={preview.name} onclose={() => preview = undefined}>
+    <img class="preview" alt={preview.name} src={'data:' + preview.type + ';base64,' + preview.data} />
+    <button class="btn" onclick={() => preview && save(preview)}>{t('Descarregar')}</button>
+  </Sheet>
+{/if}
+{#if progress !== undefined}
+  <progress max="100" value={progress}></progress> {progress}%
+{/if}
+{#if bytes || progress !== undefined}
+  <small>{t('Anexos')} · {4096 - Math.ceil(bytes / 1024)} KiB {t('disponíveis')}</small>
 {/if}
 <input hidden type="file"  accept={fileTypes.join(',')} bind:this={picker}
   onchange={e => { add(e.currentTarget.files?.[0]); e.currentTarget.value = ''; }} />
 {#each note.details?.files ?? [] as file, index}
   <div class="file">
-    <button onclick={() => save(file)}>
+    <button onclick={() => file.type.startsWith('image/') && fileTypes.includes(file.type) ? preview = file : save(file)}>
       {#if file.type.startsWith('image/') && fileTypes.includes(file.type)}
         <img alt="" src={'data:' + file.type + ';base64,' + file.data} />
       {:else}
@@ -90,5 +117,6 @@
   .file { flex:none; margin-bottom:6px; background:var(--border); padding:3px 8px; border-radius:12px }
   button:first-child { flex:1; min-width:0; text-align:left; font-size:.86em; min-height:44px }
   span { overflow-wrap:anywhere; min-width:0 }
+  img.preview { flex:1; min-height:0; width:100%; object-fit:contain }
   img { width:68px; height:56px; object-fit:cover; border-radius:8px }
 </style>

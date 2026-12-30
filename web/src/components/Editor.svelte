@@ -488,7 +488,7 @@
           <button title={t('Fechar pesquisa')} onclick={() => searching = false}><Icon name="close" size={18}/></button>
         </div>
       {:else}
-        <div class="tools">
+        <div class="tools wrap">
           <button title={t('Pesquisar na nota')} onclick={search}><Icon name="search" size={19}/></button>
           {#if !trashed}
             <button title={t('Pastas e etiquetas')} onclick={() => organize = true}><Icon name="folder" size={19}/></button>
@@ -656,6 +656,7 @@
   }
 
   .tools { display:flex; flex:none; align-items:center; padding:0 6px; gap:2px; overflow-x:auto; border-block:1px solid var(--border); scrollbar-width:thin }
+  .tools.wrap { flex-wrap:wrap; max-height:30dvh; overflow-y:auto }
   .tools button { flex:none; min-width:40px; min-height:42px; display:grid; place-items:center; padding:0 7px; border-radius:10px }
   .tools button:hover,.tools button[aria-pressed=true] { background:var(--border) }
   .tools button:disabled { opacity:.35 }

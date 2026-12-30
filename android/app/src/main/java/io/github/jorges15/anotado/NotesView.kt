@@ -64,10 +64,12 @@ class NotesView(context: Context, server: String) : WebView(context) {
                 val path = url.encodedPath ?: return blocked()
                 if (!request.isForMainFrame && path.startsWith("/api/")) {
                     if (host == null) {
+                        val endpoint = path.replaceFirst(Regex("^/api/u/[a-z][a-z0-9_-]{0,31}/"), "/api/")
                         val allowed = when (request.method) {
-                            "GET" -> path == "/api/notes" || path == "/api/settings"
-                            "PUT", "DELETE" -> (path == "/api/settings" && request.method == "PUT") ||
-                                Regex("/api/notes/[A-Za-z0-9_-]{1,64}").matches(path)
+                            "GET" -> endpoint == "/api/notes" || endpoint == "/api/settings" ||
+                                Regex("/api/attachments/[a-f0-9]{64}").matches(endpoint)
+                            "PUT", "DELETE" -> (endpoint == "/api/settings" && request.method == "PUT") ||
+                                Regex("/api/notes/[A-Za-z0-9_-]{1,64}").matches(endpoint)
                             else -> false
                         }
                         if (!allowed) return blocked()

@@ -2,7 +2,7 @@ import { createHash, createPublicKey, randomBytes, timingSafeEqual, verify } fro
 import { ValidationError } from './notes.ts';
 
 /**
- * Passkeys (WebAuthn) for the single user, with no dependencies.
+ * Passkeys (WebAuthn) for one account, with no dependencies.
  *
  * The browser hands over the new credential's public key already in SPKI form
  * (AuthenticatorAttestationResponse.getPublicKey()), so no CBOR or attestation
@@ -32,7 +32,7 @@ export interface PasskeyStore {
 
 const ALGORITHMS = [-7, -257, -8];
 const CHALLENGE_TTL = 5 * 60 * 1000;
-/** WebAuthn's user handle: there is one user, so any fixed value. */
+/** WebAuthn's user handle: preserve the original handle for the owner. */
 const USER_ID = Buffer.from('anotado-user').toString('base64url');
 
 const b64 = (buf: Buffer) => buf.toString('base64url');
@@ -62,7 +62,9 @@ export class Passkeys {
   /** Challenges handed out and not used yet, by value, with when they expire. */
   private challenges = new Map<string, { kind: 'create' | 'get'; expires: number }>();
 
-  constructor(store: PasskeyStore) {
+  private account: string;
+  constructor(store: PasskeyStore, account = '') {
+    this.account = account;
     this.store = store;
   }
 
@@ -103,7 +105,10 @@ export class Passkeys {
     return {
       challenge: this.challenge('create', now),
       rp: { name: 'Anotado', id: new URL(origin).hostname },
-      user: { id: USER_ID, name: 'Anotado', displayName: 'Anotado' },
+      user: {
+        id: this.account ? b64(Buffer.from('user:' + this.account)) : USER_ID,
+        name: this.account || 'Anotado', displayName: this.account || 'Anotado',
+      },
       pubKeyCredParams: ALGORITHMS.map((alg) => ({ type: 'public-key', alg })),
       authenticatorSelection: { residentKey: 'required', userVerification: 'preferred' },
       excludeCredentials: this.store.listPasskeys().map((p) => ({ type: 'public-key', id: p.id })),

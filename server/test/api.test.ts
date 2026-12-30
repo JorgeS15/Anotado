@@ -243,3 +243,51 @@ test('merge unrelated offline settings edits and reject conflicting ones', async
   assert.equal((await put({ templates: [{ ...template, name: 'B' }] })).status, 409);
   assert.equal((await (await call('/api/settings')).json()).color_names.green, 'Work');
 });
+
+test('incremental sync, deduplication, versions, collection and old clients', async () => {
+  const { call, json, login, store } = setup();
+  const headers = { 'X-Anotado-Sync': '2' };
+  const sync = async (generation = '') => (await call('/api/notes', {
+    headers: { ...headers, 'X-Notes-Generation': generation },
+  })).json();
+  assert.equal((await call('/api/attachments/unknown')).status, 401);
+  await login();
+  const first = await sync();
+  const details = { folder: '', tags: [], tint: '', files: [{ name: 'one.txt', type: 'text/plain', data: 'YWJj' }] };
+  const note = makeNote({ details });
+  const reply = await (await json('/api/notes/n1', 'PUT', note, headers)).json();
+  const file = reply.note.details.files[0];
+  assert.equal(file.data, undefined);
+  assert.match(file.blob, /^[0-9a-f]{64}$/);
+  assert.equal((await (await call('/api/attachments/' + file.blob)).json()).data, 'YWJj');
+  assert.equal((await sync(first.generation)).notes.length, 1);
+  const second = await sync();
+  assert.equal((await sync(second.generation)).unchanged, true);
+  const edit = { ...reply.note, title: 'Edited', updated_at: 3000 };
+  assert.equal((await json('/api/notes/n1', 'PUT', edit, headers)).status, 200);
+  assert.equal(store.get('n1')?.details?.files[0].data, 'YWJj');
+  store.upsert(makeNote({ id: 'n2', details }));
+  store.delete('n1');
+  const delta = await sync(second.generation);
+  assert.deepEqual(delta.removed, ['n1']);
+  assert.deepEqual(delta.notes.map((n: {id:string}) => n.id), ['n2']);
+  assert.equal((await sync('expired')).removed, undefined);
+  for (let i = 1; i <= 12; i++)
+    store.upsert(makeNote({ id: 'n2', title: String(i), updated_at: 1000 + i }), { forceVersion: true });
+  const page = async (suffix = '') => (await call('/api/notes/n2/versions' + suffix, { headers })).json();
+  const versions = await page();
+  assert.equal(versions.more, true);
+  assert.equal(versions.versions.length, 10);
+  const last = await page('?before=' + versions.versions[9].id);
+  assert.equal(last.versions.length, 2);
+  assert.deepEqual(last.versions[1].note.details.files[0], file);
+  store.collectAttachments();
+  assert.equal(store.attachment(file.blob), 'YWJj');
+  const id = last.versions[1].id;
+  await json('/api/notes/n2/versions/' + id + '/restore', 'POST', {});
+  assert.deepEqual((await (await call('/api/notes')).json()).notes[0].details, details);
+  store.delete('n2');
+  store.collectAttachments();
+  assert.equal(store.attachment(file.blob), undefined);
+  assert.equal((await json('/api/notes/n1', 'PUT', edit, headers)).status, 424);
+});

@@ -5,6 +5,8 @@ services:
     restart: unless-stopped
     environment:
       ANOTADO_PASSWORD: muda-esta-password
+      # Optional private accounts. Define the JSON object in .env before enabling.
+      # ANOTADO_USERS: "${ANOTADO_USERS}"
       TZ: Europe/Lisbon
     volumes:
       - ./data:/data

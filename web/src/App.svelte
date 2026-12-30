@@ -55,7 +55,9 @@
   let view = $state<View>('notes');
   let library = $state(false);
   let filters = $state(emptyDetails());
-  const filtered = $derived(!!filters.folder || !!filters.tags.length);
+  let unfiled = $state(false);
+  function resetFilters() { unfiled = false; filters = emptyDetails(); }
+  const filtered = $derived(unfiled || !!filters.folder || !!filters.tags.length);
   let query = $state('');
   let colorFilter = $state<Color | null>(null);
   let layout = $state<Layout>(readPref('layout', ['grid', 'list', 'dense'], 'grid'));
@@ -122,7 +124,7 @@
       query = '';
       searchEl?.blur();
     } else if (colorFilter) colorFilter = null;
-    else if (filtered) filters = emptyDetails();
+    else if (filtered) resetFilters();
     else if (view !== 'notes') goTo('notes');
     else return false;
     return true;
@@ -205,6 +207,7 @@
   const visible = $derived.by(() => {
     const q = normalize(query.trim());
     const list = all.filter((n) => {
+      if (unfiled && n.details?.folder) return false;
       if (filters.folder && filters.folder !== n.details?.folder) return false;
       if (filters.tags.some(tag => !n.details?.tags.includes(tag))) return false;
       if (view === 'trash' ? n.deleted_at == null : n.deleted_at != null) return false;
@@ -654,12 +657,12 @@
     </button>
   {/if}
   {#if library}
-    <Organize filtering initial={filters} close={() => library = false}
-      apply={value => { filters = { ...value, files: [] }; library = false; }} />
+    <Organize filtering {unfiled} initial={filters} close={() => library = false}
+      apply={(value, empty) => { unfiled = !!empty; filters = { ...value, files: [] }; library = false; }} />
   {/if}
   {#if filtered}
-    <button class="active-filter" onclick={() => filters = emptyDetails()}>
-      {filters.folder} {filters.tags.map(s => '#' + s).join(' ')} <Icon name="close" size={16} />
+    <button class="active-filter" onclick={resetFilters}>
+      {unfiled ? t('Sem pasta') : filters.folder} {filters.tags.map(s => '#' + s).join(' ')} <Icon name="close" size={16} />
     </button>
   {/if}
   <div class="toolbar">

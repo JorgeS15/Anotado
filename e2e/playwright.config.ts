@@ -33,6 +33,7 @@ export default defineConfig({
     env: {
       PORT: String(PORT),
       ANOTADO_PASSWORD: 'segredo-e2e',
+      ANOTADO_USERS: JSON.stringify({ ana: 'outra-conta-e2e' }),
       DATA_DIR: dataDir,
       WEB_DIR: '../web/dist',
       BACKUP_KEEP: '30',

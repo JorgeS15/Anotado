@@ -19,13 +19,21 @@
   let busy = $state(false);
 
 
-  onMount(async () => {
+  let cached = $state(false);
+  let more = $state(false);
+  onMount(() => { void load(); });
+  async function load() {
+    busy = true;
     try {
-      versions = await store.noteVersions(id);
+      const page = await store.noteVersions(id, versions?.at(-1)?.id);
+      versions = [...(versions ?? []), ...page.versions];
+      cached = page.cached;
+      more = !!page.more;
     } catch {
       error = t('O histórico precisa de ligação ao servidor.');
     }
-  });
+    busy = false;
+  }
 
   function body(note: Note) {
     if (note.type === 'checklist') return note.items.map((i) => `${i.done ? '☑' : '☐'} ${i.text}`).join('\n');
@@ -35,7 +43,13 @@
   async function restore(version: NoteVersion) {
     busy = true;
     try {
-      await store.restoreVersion(id, version.id);
+      if (cached || !navigator.onLine) {
+        if (!await store.restoreCachedVersion(id, version)) {
+          error = t('Liga-te ao servidor para recuperar os anexos em falta.');
+          busy = false;
+          return;
+        }
+      } else await store.restoreVersion(id, version.id);
       onrestored();
     } catch {
       error = t('Não foi possível restaurar (sem ligação?).');
@@ -53,6 +67,7 @@
     {:else if !versions.length}
       <p class="info">{t('Ainda não há versões anteriores desta nota. São guardadas automaticamente enquanto a editas.')}</p>
     {:else}
+      {#if cached}<p class="info">{t('A mostrar versões guardadas neste dispositivo.')}</p>{/if}
       {#each versions as version (version.id)}
         <div class="version" class:open={open === version.id}>
           <button class="row" onclick={() => (open = open === version.id ? null : version.id)}>
@@ -74,6 +89,7 @@
           {/if}
         </div>
       {/each}
+      {#if more}<button class="btn" disabled={busy} onclick={load}>{t('Ver mais versões')}</button>{/if}
     {/if}
   </div>
 </Sheet>

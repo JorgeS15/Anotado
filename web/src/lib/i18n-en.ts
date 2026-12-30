@@ -1,5 +1,15 @@
 /** English texts, by their Portuguese original (see i18n.ts). */
 export const en: Record<string, string> = {
+  "Escolher ficheiro": "Choose file",
+  "A mostrar versões guardadas neste dispositivo.": "Showing versions saved on this device.",
+  "Liga-te ao servidor para recuperar os anexos em falta.": "Connect to the server to recover missing attachments.",
+  "Sem pasta": "No folder",
+  "Utilizador": "Username",
+  "Mudar o nome": "Rename",
+  "Mudar o nome em todas as notas": "Rename across all notes",
+  "disponíveis": "available",
+  "Leitura interrompida. Volta a anexar o ficheiro.": "Reading interrupted. Attach the file again.",
+  "Ver mais versões": "Show more versions",
   "Anexos": "Attachments",
   "Importação interrompida no lote {n}. Notas importadas confirmadas — {count}. {reason}": "Import interrupted at batch {n}. Confirmed imports \u2014 {count}. {reason}",
   "A importar lote {n} de {total}": "Importing batch {n} of {total}",

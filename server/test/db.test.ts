@@ -1,3 +1,7 @@
+import { DatabaseSync } from 'node:sqlite';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../src/db.ts';
@@ -123,4 +127,33 @@ test('details round-trip, conflict copy and validation', () => {
   for (const bad of [{type:'text/html'}, {name:'../a'}, {data:'!'}, {data:'AAAA'.repeat(1400000)}]) {
     assert.throws(() => validateNote({ ...note, details: { ...details, files: [{ ...file, ...bad }] } }));
   }
+});
+
+test('migrates inline 1.6 notes and history once and keeps legacy exports readable', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'anotado-upgrade-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, 'anotado.db');
+  const note = makeNote({ details: {
+    tags: [], folder: '', tint: '', files: [{ name: 'file.txt', type: 'text/plain', data: 'YWJj' }],
+  } });
+  const old = new Store(path);
+  old.upsert(makeNote());
+  old.close();
+  const db = new DatabaseSync(path);
+  db.exec("DELETE FROM meta WHERE key='attachment-schema'; DROP TABLE attachments");
+  db.prepare('UPDATE notes SET details=?').run(JSON.stringify(note.details));
+  db.prepare('INSERT INTO note_versions(note_id, saved_at, data) VALUES (?,?,?)')
+    .run(note.id, 1000, JSON.stringify(note));
+  db.close();
+  for (let i = 0; i < 2; i++) {
+    const store = new Store(path);
+    assert.deepEqual(store.all()[0].details, note.details);
+    assert.equal(store.all()[0].updated_at, note.updated_at);
+    assert.deepEqual(store.version(note.id, 1)?.note.details, note.details);
+    assert.equal(store.all(false)[0].details?.files[0].data, undefined);
+    store.close();
+  }
+  const check = new DatabaseSync(path);
+  assert.equal(check.prepare('SELECT count(*) AS n FROM attachments').get()?.n, 1);
+  check.close();
 });

@@ -1,3 +1,4 @@
+import { accountPasswords, dispatch } from './accounts.ts';
 import { serve } from '@hono/node-server';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -79,87 +80,108 @@ const remote = process.env.BACKUP_WEBDAV_URL
       backupKey,
     )
   : undefined;
-const store = new Store(dbFile);
-
-let secret = process.env.SESSION_SECRET || store.getMeta('session_secret');
-if (!secret) {
-  secret = generateSecret();
-  store.setMeta('session_secret', secret);
-}
-
-// Keys for Web Push, generated once and kept in the database.
-let vapid: VapidKeys;
-try {
-  vapid = JSON.parse(store.getMeta('vapid') ?? '');
-} catch {
-  vapid = generateVapidKeys();
-  store.setMeta('vapid', JSON.stringify(vapid));
-}
-const push = { keys: vapid, subject: process.env.VAPID_SUBJECT || 'https://github.com/JorgeS15/Anotado' };
-
+const passwords = accountPasswords(process.env.ANOTADO_USERS);
+if (passwords.size && authHeader && !authUsers.length)
+  throw new Error('Set AUTH_USERS for the admin account before enabling multiple users');
 const updates = updateCheck ? new UpdateChecker(version) : undefined;
-const { app, broadcast } = createApp({
-  store,
-  password,
-  secret,
-  webDir,
-  version,
-  trashDays,
-  trustProxy,
-  apiToken,
-  backupDir,
-  dbFile,
-  updates,
-  remote,
-  push,
-  androidFingerprints,
-  authHeader,
-  authUsers,
-  logger: log,
-});
 
-const purge = () => {
-  for (const id of store.purgeTrash(Date.now() - trashDays * 24 * 60 * 60 * 1000)) broadcast({ type: 'delete', id });
-};
-purge();
-setInterval(purge, 6 * 60 * 60 * 1000).unref();
+function openAccount(name: string, password: string, dbFile: string, backupDir: string, remote?: WebDavUploader) {
+  const store = new Store(dbFile);
 
-let sending = false;
-const reminders = async () => {
-  if (sending) return;
-  sending = true;
-  try {
-    await sendDueReminders(store, push, (note) => broadcast({ type: 'reminder', id: note.id }));
-  } catch (err) {
-    log.error('reminders failed', { error: err });
-  } finally {
-    sending = false;
+  let secret = (!name && process.env.SESSION_SECRET) || store.getMeta('session_secret');
+  if (!secret) {
+    secret = generateSecret();
+    store.setMeta('session_secret', secret);
   }
-};
-void reminders();
-setInterval(reminders, 20 * 1000).unref();
 
-const backup = () => {
-  if (!(backupKeep > 0)) return;
+  // Keys for Web Push, generated once and kept in the database.
+  let vapid: VapidKeys;
   try {
-    const file = dailyBackup(store, backupDir, backupKeep);
-    if (file) log.info('backup written', { file });
-    // Send the newest backup to WebDAV; a failed upload is retried on the next hourly run.
-    const latest = listBackups(backupDir)[0];
-    if (remote && latest && remote.pending(latest.name)) {
-      void remote.upload(resolve(backupDir, latest.name)).then((ok) => {
-        if (ok) log.info('backup copied', { to: remote.status.target, encrypted: remote.status.encrypted });
-        else log.error('backup copy failed', { to: remote.status.target, reason: remote.status.last_error?.message });
-      });
+    vapid = JSON.parse(store.getMeta('vapid') ?? '');
+  } catch {
+    vapid = generateVapidKeys();
+    store.setMeta('vapid', JSON.stringify(vapid));
+  }
+  const push = { keys: vapid, subject: process.env.VAPID_SUBJECT || 'https://github.com/JorgeS15/Anotado' };
+
+
+  const { app, broadcast } = createApp({
+    store,
+    password,
+    secret,
+    webDir,
+    version,
+    trashDays,
+    trustProxy,
+    account: name,
+    multiUser: passwords.size > 0,
+    apiToken: name ? undefined : apiToken,
+    backupDir,
+    dbFile,
+    updates,
+    remote,
+    push,
+    androidFingerprints,
+    authHeader: name ? undefined : authHeader,
+    authUsers,
+    logger: log,
+  });
+
+  const purge = () => {
+    for (const id of store.purgeTrash(Date.now() - trashDays * 24 * 60 * 60 * 1000)) broadcast({ type: 'delete', id });
+    store.collectAttachments();
+  };
+  purge();
+  setInterval(purge, 6 * 60 * 60 * 1000).unref();
+
+  let sending = false;
+  const reminders = async () => {
+    if (sending) return;
+    sending = true;
+    try {
+      await sendDueReminders(store, push, (note) => broadcast({ type: 'reminder', id: note.id }));
+    } catch (err) {
+      log.error('reminders failed', { error: err });
+    } finally {
+      sending = false;
     }
-  } catch (err) {
-    log.error('backup failed', { error: err });
-  }
-};
-backup();
-setInterval(backup, 60 * 60 * 1000).unref();
+  };
+  void reminders();
+  setInterval(reminders, 20 * 1000).unref();
 
-const server = serve({ fetch: app.fetch, port }, (info) => {
+  const backup = () => {
+    if (!(backupKeep > 0)) return;
+    try {
+      const file = dailyBackup(store, backupDir, backupKeep);
+      if (file) log.info('backup written', { file });
+      // Send the newest backup to WebDAV; a failed upload is retried on the next hourly run.
+      const latest = listBackups(backupDir)[0];
+      if (remote && latest && remote.pending(latest.name)) {
+        void remote.upload(resolve(backupDir, latest.name)).then((ok) => {
+          if (ok) log.info('backup copied', { to: remote.status.target, encrypted: remote.status.encrypted });
+          else log.error('backup copy failed', { to: remote.status.target, reason: remote.status.last_error?.message });
+        });
+      }
+    } catch (err) {
+      log.error('backup failed', { error: err });
+    }
+  };
+  backup();
+  setInterval(backup, 60 * 60 * 1000).unref();
+
+  return app;
+}
+
+const owner = openAccount('', password, dbFile, backupDir, remote);
+const users = new Map<string, typeof owner>();
+for (const [name, pass] of passwords) {
+  users.set(name, openAccount(name, pass, resolve(dataDir, 'users', name, 'anotado.db'), resolve(backupDir, 'users', name)));
+}
+
+const server = serve({ port, fetch(request, env) {
+  const route = dispatch(owner, users, request);
+  return route ? route.app.fetch(route.request, env) : Response.json({ error: 'Password errada.' }, { status: 401 });
+} }, (info) => {
   log.info(`Anotado ${version} listening on http://0.0.0.0:${info.port}`);
   // What is set up, without secrets: the first thing to look at when something does not work.
   log.info('configuration', {

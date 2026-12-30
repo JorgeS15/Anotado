@@ -3,6 +3,8 @@
   import { passkeysSupported } from '../lib/passkeys';
   import { store } from '../lib/store.svelte';
 
+  import { account } from '../lib/account';
+  let user = $state(account);
   let password = $state('');
   let code = $state('');
   let error = $state('');
@@ -12,7 +14,7 @@
     e.preventDefault();
     if (!password || busy || store.revoking) return;
     busy = true;
-    error = (await store.login(password, store.codeRequired ? code : undefined)) ?? '';
+    error = (await store.login(password, store.codeRequired ? code : undefined, user || 'admin')) ?? '';
     busy = false;
     if (error && !store.codeRequired) password = '';
     if (error) code = '';
@@ -24,7 +26,7 @@
   async function passkey() {
     if (busy || store.revoking) return;
     busy = true;
-    error = (await store.loginWithPasskey()) ?? '';
+    error = (await store.loginWithPasskey(user || 'admin')) ?? '';
     busy = false;
   }
 </script>
@@ -36,6 +38,9 @@
     {#if store.logoutPending}
       <p role="status">{t('Sessão encerrada neste dispositivo. Falta confirmar a saída no servidor.')}</p>
       <button type="button" disabled={store.revoking} onclick={() => store.revoke()}>{t('Tentar novamente')}</button>
+    {/if}
+    {#if store.multiUser}
+      <input autocomplete="username" aria-label={t('Utilizador')} placeholder="admin" pattern={'[a-z][a-z0-9_\\-]{0,31}'} bind:value={user} disabled={busy} />
     {/if}
     <label class="sr-only" for="password">Password</label>
     <!-- svelte-ignore a11y_autofocus -->
@@ -58,7 +63,7 @@
     {/if}
     {#if error}<p class="error" role="alert">{error}</p>{/if}
     <button class="btn" type="submit" disabled={busy || store.revoking}>{busy ? t('A entrar…') : t('Entrar')}</button>
-    {#if canUsePasskey && store.passkeysAvailable}
+    {#if canUsePasskey && (store.passkeysAvailable || store.multiUser)}
       <button class="btn ghost passkey" type="button" disabled={busy || store.revoking} onclick={passkey}>{t('Entrar com passkey')}</button>
     {/if}
   </form>

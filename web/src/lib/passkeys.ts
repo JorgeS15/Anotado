@@ -1,3 +1,4 @@
+import { apiUrl } from './account';
 import { t } from './i18n';
 import { clientId } from './clock';
 
@@ -24,8 +25,8 @@ export function passkeysSupported(): boolean {
 
 export class PasskeyCancelled extends Error {}
 
-async function post<T>(path: string, body: unknown = {}): Promise<T> {
-  const res = await fetch(path, {
+async function post<T>(path: string, body: unknown = {}, user?: string): Promise<T> {
+  const res = await fetch(apiUrl(path, user), {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientId },
@@ -110,9 +111,9 @@ export async function registerPasskey(name: string): Promise<void> {
 }
 
 /** Signs in with a passkey of this site. Throws PasskeyCancelled if the user gave up. */
-export async function loginWithPasskey(): Promise<void> {
+export async function loginWithPasskey(user?: string): Promise<void> {
   const options = await post<{ challenge: string; rpId: string; userVerification: UserVerificationRequirement; timeout: number }>(
-    '/api/passkeys/login/options',
+    '/api/passkeys/login/options', {}, user,
   );
   let credential: PublicKeyCredential | null;
   try {
@@ -130,5 +131,5 @@ export async function loginWithPasskey(): Promise<void> {
     clientDataJSON: toText(response.clientDataJSON),
     authenticatorData: toText(response.authenticatorData),
     signature: toText(response.signature),
-  });
+  }, user);
 }

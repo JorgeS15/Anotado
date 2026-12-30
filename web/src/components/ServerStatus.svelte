@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { apiUrl } from "../lib/account";
   import { device, embedded } from '../lib/android';
   import { locale, t, tn } from '../lib/i18n';
   import { onMount } from 'svelte';
@@ -166,7 +167,7 @@
               <strong>{day(backup)}</strong>
               <small>{size(backup.size)}</small>
             </div>
-            <a class="icon-btn" href="/api/backups/{encodeURIComponent(backup.name)}" download title={t('Descarregar')}>
+            <a class="icon-btn" href={apiUrl('/api/backups/' + encodeURIComponent(backup.name))} download title={t('Descarregar')}>
               <Icon name="download" size={20} />
             </a>
             <button class="btn ghost" disabled={busy !== null} onclick={() => restore(backup)}>

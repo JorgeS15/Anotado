@@ -28,6 +28,7 @@ export interface Attachment {
   name: string;
   type: string;
   data: string;
+  blob?: string;
 }
 
 export interface Details {
@@ -57,6 +58,7 @@ export interface Note {
 }
 
 export interface NoteVersion {
+  note_id: string;
   id: number;
   saved_at: number;
   note: Note;
