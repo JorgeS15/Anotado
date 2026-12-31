@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
+import { createReadStream, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { encryptBackup } from './backup-crypto.ts';
+import { encryptBackup, ENCRYPTED_OVERHEAD } from './backup-crypto.ts';
 
 /**
  * Copies the daily backups to a WebDAV folder (Nextcloud, ownCloud, a NAS…),
@@ -42,18 +43,23 @@ export class WebDavUploader {
   async upload(file: string, now = Date.now()): Promise<boolean> {
     const name = basename(file);
     try {
-      const plain = readFileSync(file);
-      const body = this.encryptionKey ? encryptBackup(plain, this.encryptionKey) : plain;
+      const size = statSync(file).size + (this.encryptionKey ? ENCRYPTED_OVERHEAD : 0);
+      const plain = createReadStream(file);
+      const body = this.encryptionKey ? Readable.from(encryptBackup(plain, this.encryptionKey)) : plain;
       const remoteName = this.encryptionKey ? `${name}.enc` : name;
-      const res = await this.fetcher(this.url + encodeURIComponent(remoteName), {
+      const request = {
         method: 'PUT',
         headers: {
+          'Content-Length': String(size),
           'Content-Type': this.encryptionKey ? 'application/octet-stream' : 'application/json',
           ...(this.auth && { Authorization: this.auth }),
         },
-        body: new Uint8Array(body),
+        body: Readable.toWeb(body, { strategy: { highWaterMark: 1 } }) as ReadableStream<Uint8Array>,
+        duplex: 'half',
         signal: AbortSignal.timeout(60_000),
-      });
+      };
+      const res = await this.fetcher(this.url + encodeURIComponent(remoteName), request)
+        .finally(() => { body.destroy(); plain.destroy(); });
       if (!res.ok) throw new Error(`HTTP ${res.status}${res.status === 404 || res.status === 409 ? ' (a pasta existe?)' : ''}`);
       this.status = { ...this.status, last_ok: { name, at: now }, last_error: undefined };
       return true;

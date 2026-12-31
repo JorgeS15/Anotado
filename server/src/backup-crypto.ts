@@ -13,13 +13,18 @@ function key(passphrase: string, salt: Buffer): Buffer {
   return scryptSync(passphrase, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
 }
 
-export function encryptBackup(plain: Buffer, passphrase: string): Buffer {
+export const ENCRYPTED_OVERHEAD = MAGIC.length + 16 + 12 + 16;
+
+export async function* encryptBackup(plain: AsyncIterable<Uint8Array>, passphrase: string) {
   const salt = randomBytes(16);
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', key(passphrase, salt), iv);
   cipher.setAAD(MAGIC);
-  const body = Buffer.concat([cipher.update(plain), cipher.final()]);
-  return Buffer.concat([MAGIC, salt, iv, body, cipher.getAuthTag()]);
+  yield Buffer.concat([MAGIC, salt, iv]);
+  for await (const chunk of plain) yield cipher.update(chunk);
+  const tail = cipher.final();
+  if (tail.length) yield tail;
+  yield cipher.getAuthTag();
 }
 
 export function isEncryptedBackup(data: Buffer): boolean {

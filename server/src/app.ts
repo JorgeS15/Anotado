@@ -10,7 +10,7 @@ import { LoginLimiter, SESSION_COOKIE, SESSION_MAX_AGE, Sessions, passwordMatche
 import { Credentials } from './credentials.ts';
 import { otpauthUri } from './totp.ts';
 import { addItems, createNote } from './automation.ts';
-import { backupPath, listBackups, readBackup } from './backup.ts';
+import { backupStream, exportStream, backupPath, listBackups, readBackup } from './backup.ts';
 import { ColorNoteError, colorFor, noteIdFor, parseColorNote, type ColorNoteRecord } from './colornote.ts';
 import { sameContent, type Store } from './db.ts';
 import {
@@ -456,7 +456,7 @@ export function createApp({
       const before = Number(c.req.query('before') ?? Number.MAX_SAFE_INTEGER);
       if (!Number.isSafeInteger(before)) throw new ValidationError('invalid cursor');
       const versions = store.versions(id, before, 11, false);
-      return c.json({ versions: versions.slice(0, 10), more: versions.length > 10 });
+      return c.json({ versions: versions.slice(0, 10), more: versions.length > 10, retained: store.versionIds(id) });
     }
     return c.json({ versions: store.versions(id) });
   });
@@ -602,7 +602,7 @@ export function createApp({
     if (!file) return c.json({ error: 'not found' }, 404);
     c.header('Content-Disposition', `attachment; filename="${c.req.param('name')}"`);
     c.header('Content-Type', 'application/json');
-    return c.body(readFileSync(file));
+    return c.body(backupStream(file));
   });
 
   /**
@@ -647,7 +647,8 @@ export function createApp({
   app.get('/api/export', (c) => {
     const date = new Date().toISOString().slice(0, 10);
     c.header('Content-Disposition', `attachment; filename="anotado-${date}.json"`);
-    return c.json({ app: 'anotado', version: 1, exported_at: Date.now(), notes: store.all() });
+    c.header('Content-Type', 'application/json');
+    return c.body(exportStream(store));
   });
 
   app.on('POST', ['/api/import', '/api/import/validate'], async (c) => {

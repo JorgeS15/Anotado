@@ -1,6 +1,46 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { Readable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
+import { closeSync, createReadStream, openSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Store } from './db.ts';
+
+// A synchronous SQLite read gives a consistent snapshot without holding a read
+// transaction open while a slow HTTP client downloads it.
+function writeSnapshot(store: Store, path: string, time: number) {
+  const fd = openSync(path, 'wx', 0o600);
+  try {
+    try {
+      writeFileSync(fd, `{"app":"anotado","version":1,"exported_at":${time},"notes":[`);
+      let first = true;
+      for (const note of store.backupNotes()) {
+        if (!first) writeFileSync(fd, ',');
+        writeFileSync(fd, JSON.stringify(note));
+        first = false;
+      }
+      writeFileSync(fd, ']}');
+    } finally {
+      closeSync(fd);
+    }
+  } catch (error) {
+    unlinkSync(path);
+    throw error;
+  }
+}
+
+export function backupStream(path: string, temporary = false) {
+  const stream = createReadStream(path);
+  if (temporary) stream.once('close', () => {
+    try { unlinkSync(path); } catch { /* Already removed by temporary directory cleanup. */ }
+  });
+  return Readable.toWeb(stream, { strategy: { highWaterMark: 1 } }) as ReadableStream<Uint8Array>;
+}
+
+export function exportStream(store: Store) {
+  const file = join(tmpdir(), `anotado-${randomUUID()}.json`);
+  writeSnapshot(store, file, Date.now());
+  return backupStream(file, true);
+}
 
 const NAME_RE = /^anotado-\d{4}-\d{2}-\d{2}\.json$/;
 
@@ -14,10 +54,14 @@ export function dailyBackup(store: Store, dir: string, keep: number, now = new D
   const file = join(dir, `anotado-${date}.json`);
   let written: string | null = null;
   if (!existsSync(file)) {
-    const data = { app: 'anotado', version: 1, exported_at: now.getTime(), notes: store.all() };
-    const tmp = `${file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data));
-    renameSync(tmp, file);
+    const tmp = `${file}.${randomUUID()}.tmp`;
+    writeSnapshot(store, tmp, now.getTime());
+    try {
+      renameSync(tmp, file);
+    } catch (error) {
+      unlinkSync(tmp);
+      throw error;
+    }
     written = file;
   }
   const old = readdirSync(dir)
