@@ -232,6 +232,11 @@ export class Store implements SessionStore, PasskeyStore {
     return { notes, removed };
   }
 
+  *backupNotes(): Generator<Note> {
+    const rows = this.db.prepare('SELECT * FROM notes ORDER BY updated_at DESC').iterate();
+    for (const row of rows) yield this.expand(fromRow(row as unknown as NoteRow));
+  }
+
   all(inline = true): Note[] {
     const rows = this.db.prepare('SELECT * FROM notes ORDER BY updated_at DESC').all() as unknown as NoteRow[];
     return rows.map(row => inline ? this.expand(fromRow(row)) : fromRow(row));
@@ -461,6 +466,11 @@ export class Store implements SessionStore, PasskeyStore {
            (SELECT id FROM note_versions WHERE note_id = ? ORDER BY saved_at DESC, id DESC LIMIT ?)`,
       )
       .run(note.id, note.id, MAX_VERSIONS);
+  }
+
+  versionIds(noteId: string) {
+    return this.db.prepare('SELECT id FROM note_versions WHERE note_id = ? ORDER BY id DESC')
+      .all(noteId).map(row => Number(row.id));
   }
 
   versions(noteId: string, before = Number.MAX_SAFE_INTEGER, limit = MAX_VERSIONS, inline = true): NoteVersion[] {

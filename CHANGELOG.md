@@ -5,6 +5,12 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-31
+
+- A eliminação definitiva limpa os anexos locais sem referências e preserva os ficheiros usados por outras notas, versões guardadas e edições por sincronizar.
+- Reabrir a primeira página do histórico preserva as versões mais antigas já consultadas e ainda disponíveis no servidor.
+- O servidor escreve os backups diários e as exportações JSON nota a nota. O formato mantém-se compatível e as transferências passam a ser feitas por blocos, incluindo o envio encriptado para WebDAV.
+
 ## [1.7.0] - 2026-12-30
 
 - Contas privadas opcionais no mesmo servidor com `ANOTADO_USERS`. A conta existente mantém a base de dados e a palavra-passe.

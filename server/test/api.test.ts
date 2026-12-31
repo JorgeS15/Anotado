@@ -277,6 +277,7 @@ test('incremental sync, deduplication, versions, collection and old clients', as
   const page = async (suffix = '') => (await call('/api/notes/n2/versions' + suffix, { headers })).json();
   const versions = await page();
   assert.equal(versions.more, true);
+  assert.equal(versions.retained.length, 12);
   assert.equal(versions.versions.length, 10);
   const last = await page('?before=' + versions.versions[9].id);
   assert.equal(last.versions.length, 2);

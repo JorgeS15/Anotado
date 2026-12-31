@@ -33,7 +33,7 @@ test('copies a backup to WebDAV, keeping the error when it fails', async () => {
   const calls: { url: string; auth: string | null; body: string }[] = [];
   let status = 201;
   const fake = (async (url: string, init: RequestInit) => {
-    calls.push({ url, auth: new Headers(init.headers).get('authorization'), body: Buffer.from(init.body as Uint8Array).toString() });
+    calls.push({ url, auth: new Headers(init.headers).get('authorization'), body: Buffer.from(await new Response(init.body).arrayBuffer()).toString() });
     return new Response(null, { status });
   }) as unknown as typeof fetch;
 
@@ -68,7 +68,8 @@ test('WebDAV copies are encrypted when a key is set, and the script decrypts the
 
   let sent: { url: string; body: Buffer } | undefined;
   const fake = (async (url: string, init: RequestInit) => {
-    sent = { url, body: Buffer.from(init.body as Uint8Array) };
+    sent = { url, body: Buffer.from(await new Response(init.body).arrayBuffer()) };
+    assert.equal(new Headers(init.headers).get('Content-Length'), String(sent.body.length));
     return new Response(null, { status: 201 });
   }) as unknown as typeof fetch;
   const up = new WebDavUploader('https://cloud.example/dav', 'u', 'p', fake, key);
@@ -90,4 +91,56 @@ test('WebDAV copies are encrypted when a key is set, and the script decrypts the
     env: { ...process.env, BACKUP_ENCRYPTION_KEY: key },
   });
   assert.equal(out.toString(), '{"notes":["segredo"]}');
+});
+
+test('snapshots are written one note at a time and failures leave no partial file', async () => {
+  const { exportStream, readBackup } = await import('../src/backup.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'anotado-stream-'));
+  const store = new Store(':memory:');
+  const details = { folder: '', tags: [], tint: '', files: [
+    { name: 'café.txt', type: 'text/plain', data: Buffer.alloc(100000, 65).toString('base64') },
+  ] };
+  for (let i = 1; i <= 3; i++) store.upsert(makeNote({ id: String(i), details, updated_at: i }));
+  const expected = store.all();
+  store.all = () => { throw Error('unexpected full materialization'); };
+  const iterate = store.backupNotes.bind(store);
+  store.backupNotes = function* () {
+    yield expected[0];
+    throw Error('interrupted snapshot');
+  };
+  assert.throws(() => dailyBackup(store, dir, 2), /interrupted/);
+  assert.deepEqual(readdirSync(dir), []);
+  store.backupNotes = iterate;
+  const file = dailyBackup(store, dir, 2)!;
+  assert.deepEqual(readBackup(file), expected);
+  const response = new Response(exportStream(store));
+  store.delete('1');
+  assert.deepEqual((await response.json()).notes, expected);
+  store.close();
+});
+
+test('WebDAV transfers large snapshots in blocks with and without encryption', async t => {
+  const { createServer } = await import('node:http');
+  const { WebDavUploader } = await import('../src/remote.ts');
+  const { decryptBackup } = await import('../src/backup-crypto.ts');
+  const dir = mkdtempSync(join(tmpdir(), 'anotado-dav-'));
+  const file = join(dir, 'snapshot.json');
+  const original = Buffer.from(JSON.stringify({ notes: ['á'.repeat(150000)] }));
+  writeFileSync(file, original);
+  let received = Buffer.alloc(0);
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    received = Buffer.concat(chunks);
+    res.writeHead(Number(req.headers['content-length']) === received.length ? 201 : 400).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.close(); });
+  const addr = server.address();
+  assert.ok(addr && typeof addr !== 'string');
+  for (const key of [undefined, 'chave-temporaria-de-teste']) {
+    const up = new WebDavUploader(`http://127.0.0.1:${addr.port}/`, undefined, undefined, fetch, key);
+    assert.ok(await up.upload(file), up.status.last_error?.message);
+    assert.deepEqual(key ? decryptBackup(received, key) : received, original);
+  }
 });

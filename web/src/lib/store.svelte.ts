@@ -3,7 +3,7 @@ import { disablePush } from './push';
 import { t, tn } from './i18n';
 import { PasskeyCancelled, loginWithPasskey } from './passkeys';
 import { uid } from './util';
-import { clear, get, keys, promisifyRequest, createStore, del, delMany, entries, set, setMany, values } from 'idb-keyval';
+import { clear, get, update, type UseStore, keys, promisifyRequest, createStore, delMany, entries, set, setMany, values } from 'idb-keyval';
 import { clientId, now, syncClock } from './clock';
 import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVersion, type PasskeyInfo, type ServerStatus, type SessionInfo, type Settings, type UpdateInfo } from './types';
 
@@ -81,6 +81,71 @@ async function resolveFiles(note: Note, offline = false, uploaded?: Note) {
 
 const notesDb = createStore('anotado-notes' + suffix, 'notes');
 const outboxDb = createStore('anotado-outbox' + suffix, 'outbox');
+// The foreground editor, other tabs and a cold Android worker share the same
+// account databases. Never sweep between checking a file and committing its note.
+let cacheQueue = Promise.resolve();
+async function withCacheLock(job: () => Promise<void>): Promise<void> {
+  if (navigator.locks) {
+    await navigator.locks.request('anotado:cache' + suffix, job);
+    return;
+  }
+  const next = cacheQueue.then(job);
+  cacheQueue = next.catch(() => {});
+  return next;
+}
+
+async function saveNotes(notes: Note[]) {
+  if (!notes.length) return;
+  await withCacheLock(async () => {
+    for (const note of notes) {
+      for (const file of note.details?.files ?? []) {
+        if (!file.blob) continue;
+        // A sweep may have run after the download or while an edit was pending.
+        const key = file.blob;
+        const present = await filesDb('readonly', db => promisifyRequest(db.getKey(key)));
+        if (!present) {
+          if (!file.data) throw new Error('Missing local attachment');
+          await set(key, file.data, filesDb);
+        }
+      }
+    }
+    await setMany(notes.map(note => [note.id, compactNote(note)]), notesDb);
+  });
+}
+
+// Read one record at a time. Outbox entries may include several MiB of inline data.
+function scan<T>(store: UseStore, visit: (value: T) => void) {
+  return store('readonly', db => {
+    const cursor = db.openCursor();
+    cursor.onsuccess = () => {
+      if (!cursor.result) return;
+      visit(cursor.result.value);
+      cursor.result.continue();
+    };
+    return promisifyRequest(db.transaction);
+  });
+}
+
+async function collectFiles() {
+  const orphaned = new Set(await keys<string>(filesDb));
+  if (!orphaned.size) return;
+  function keep(note: Note) {
+    for (const file of note.details?.files ?? []) if (file.blob) orphaned.delete(file.blob);
+  }
+  await scan<Note>(notesDb, keep);
+  await scan<NoteVersion[]>(historyDb, list => list.forEach(v => keep(v.note)));
+  await scan<OutboxEntry>(outboxDb, entry => { if (entry.kind === 'put') keep(entry.note); });
+  if (orphaned.size) await delMany([...orphaned], filesDb);
+}
+
+async function removeNotes(ids: string[]) {
+  if (!ids.length) return;
+  await withCacheLock(async () => {
+    await Promise.all([delMany(ids, notesDb), delMany(ids, historyDb)]);
+    await collectFiles();
+  });
+}
+
 const SIGNED_OUT = 'anotado:signed-out';
 const AUTH_KEY = 'anotado:authed';
 const SETTINGS_KEY = 'anotado:settings';
@@ -200,7 +265,7 @@ class NoteStore {
         for (const [id, entry] of this.unsaved) this.stage(id, entry);
         await this.writes;
         if (this.unsaved.size) return;
-        await setMany(Object.values(this.notes).map(n => [n.id, snapshot(n)]), notesDb);
+        await saveNotes(Object.values(this.notes).map(snapshot));
         if (!storeSettings(this.settings, this.settingsDirty, this.settingsBase)) return;
         this.storageError = false;
       } catch { return; }
@@ -281,6 +346,15 @@ class NoteStore {
     }
     this.notes = map;
     this.pending = this.outboxIds.size;
+    // Also reclaim orphaned files left behind by 1.7.0.
+    if (!this.backgroundOnly) {
+      try {
+        if (!localStorage.getItem('anotado:files-cleaned')) {
+          await withCacheLock(collectFiles);
+          localStorage.setItem('anotado:files-cleaned', '1');
+        }
+      } catch { /* Retry optional maintenance on a later launch. */ }
+    }
   }
 
   async init() {
@@ -622,8 +696,8 @@ class NoteStore {
     this.writes = this.writes.then(async () => {
       if (this.unsaved.get(id) !== entry) return;
       await set(id, entry, outboxDb);
-      if (entry.kind === 'put') await set(id, compactNote(entry.note), notesDb);
-      else await Promise.all([del(id, notesDb), del(id, historyDb)]);
+      if (entry.kind === 'put') await saveNotes([entry.note]);
+      else await removeNotes([id]);
       if (this.unsaved.get(id) === entry) this.unsaved.delete(id);
     }).catch(() => { this.storageError = true; });
   }
@@ -949,14 +1023,7 @@ class NoteStore {
     // Forget live changes no running sync still needs.
     if (!this.pulls) this.liveChanges.clear();
     for (const id of removed) delete this.notes[id];
-    await Promise.all([
-      setMany(
-        toStore.map((n) => [n.id, compactNote(n)]),
-        notesDb,
-      ),
-      delMany(removed, notesDb),
-      delMany(removed, historyDb),
-    ]).catch((err) => {
+    await saveNotes(toStore).then(() => removeNotes(removed)).catch((err) => {
       this.storageError = true;
       if (background) throw err;
     });
@@ -1013,14 +1080,14 @@ class NoteStore {
     note.synced = note.updated_at;
     this.notes[note.id] = note;
     this.changed(note.id);
-    return set(note.id, compactNote(note), notesDb).catch(() => { this.storageError = true; });
+    return saveNotes([snapshot(note)]).catch(() => { this.storageError = true; });
   }
 
   private markSynced(id: string, updatedAt: number) {
     const note = this.notes[id];
     if (!note || (note.synced ?? 0) >= updatedAt) return;
     note.synced = updatedAt;
-    if (!this.dirty.has(id)) return set(id, compactNote(snapshot(note)), notesDb).catch(() => { this.storageError = true; });
+    if (!this.dirty.has(id)) return saveNotes([snapshot(note)]).catch(() => { this.storageError = true; });
   }
 
   private connectEvents() {
@@ -1042,7 +1109,7 @@ class NoteStore {
       else if (event.type === 'delete' && !this.hasPending(event.id)) {
         this.changed(event.id);
         delete this.notes[event.id];
-        Promise.all([del(event.id, notesDb), del(event.id, historyDb)]).catch(() => { this.storageError = true; });
+        removeNotes([event.id]).catch(() => { this.storageError = true; });
       } else if (event.type === 'reload') this.pull();
       else if (event.type === 'settings') this.applySettings(event.settings);
       else if (event.type === 'reminder') this.onreminder?.(event.id);
@@ -1094,10 +1161,28 @@ class NoteStore {
     const url = `/api/notes/${encodeURIComponent(id)}/versions` + (before ? '?before=' + before : '');
     const epoch = this.epoch;
     try {
-      const page = await api<{ versions: NoteVersion[]; more?: boolean }>(url, { headers: compactHeaders });
+      const page = await api<{ versions: NoteVersion[]; more?: boolean; retained?: number[] }>(url, { headers: compactHeaders });
       if (epoch === this.epoch && this.notes[id] && this.attachmentRefs) {
-        const previous = before ? await get<NoteVersion[]>(id, historyDb) : [];
-        await set(id, [...(previous ?? []), ...page.versions], historyDb).catch(() => {});
+        await withCacheLock(async () => {
+          if (epoch !== this.epoch || !this.notes[id]) return;
+          const retained = page.retained && new Set(page.retained);
+          let droppedFiles = false;
+          await update<NoteVersion[]>(id, previous => {
+            const byId = new Map<number, NoteVersion>();
+            for (const version of previous ?? []) {
+              // Older servers only confirm the range covered by this page.
+              const withinPage = version.id < (before ?? Infinity) &&
+                (!page.more || version.id >= (page.versions.at(-1)?.id ?? Infinity));
+              if (retained ? retained.has(version.id) : !withinPage) byId.set(version.id, version);
+            }
+            for (const version of page.versions) byId.set(version.id, version);
+            const merged = [...byId.values()].sort((a, b) => b.id - a.id).slice(0, 50);
+            const kept = new Set(merged.map(version => version.id));
+            droppedFiles = !!previous?.some(v => !kept.has(v.id) && v.note.details?.files.length);
+            return merged;
+          }, historyDb);
+          if (droppedFiles) await collectFiles();
+        }).catch(() => { /* An optional cache failure must not hide online history. */ });
       }
       return { ...page, cached: false };
     } catch (error) {
