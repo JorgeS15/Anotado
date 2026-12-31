@@ -1,13 +1,13 @@
 # Anotado
 
-*[Português](README.md)*
+[Português](README.md) · **English**
 
-Anotado is a notes and checklist app with private accounts you host on your own Docker server.
+Anotado is a self-hosted app for notes and checklists. Run it on your own Docker server and add private accounts for other users.
 Edit notes offline in the **Android app** or **web app (PWA)** and sync across devices.
 
-**[Download the official APK](https://github.com/JorgeS15/Anotado/releases/latest)** · [Release notes](https://github.com/JorgeS15/Anotado/releases/latest)
+**[Download the official Android APK v1.7.1](https://github.com/JorgeS15/Anotado/releases/download/v1.7.1/anotado-1.7.1.apk)** · [Release notes](https://github.com/JorgeS15/Anotado/releases/tag/v1.7.1)
 
-[Install the server](#install-docker) · [Set up Android](#android-app) · [Install the PWA](#web-app-pwa) · [Update](#updating-to-v170) · [Troubleshoot sync](#sync-and-recovery)
+[Install the server](#install-docker) · [Set up Android](#android-app) · [Install the PWA](#web-app-pwa) · [Update](#updating-to-v171) · [Troubleshoot sync](#sync-and-recovery)
 
 <p align="center">
   <img src="docs/screenshot-desktop.png" alt="Anotado on a computer: colourful notes in a grid, with checklists and text notes" width="640">
@@ -27,6 +27,12 @@ Edit notes offline in the **Android app** or **web app (PWA)** and sync across d
 - **[Automations](#automations)** with Home Assistant, iPhone Shortcuts or Tasker to create notes and add checklist items.
 
 See the [changelog](CHANGELOG.md) and [roadmap](ROADMAP.md) in Portuguese.
+
+## What's new in v1.7.1
+
+- Permanently deleting a note frees local storage once no other note, cached version or pending edit needs its attachments.
+- Reopening history keeps older pages available offline while the server retains those versions. Restoring a version offline requires its attachments to be on the device.
+- The server writes daily backups and JSON exports one note at a time. Downloads and WebDAV uploads use chunks, including encrypted uploads. Existing JSON backups still work.
 
 ## Install (Docker)
 
@@ -74,12 +80,12 @@ The last command should return `"ok":true` and the version. Configure [HTTPS](#r
 | `BACKUP_DIR`        | no       | Folder for the daily backups (default `/data/backups`), e.g. another volume or a NAS. |
 | `BACKUP_WEBDAV_URL` | no       | WebDAV folder each daily backup is copied to (Nextcloud, a NAS…).           |
 | `BACKUP_WEBDAV_USER` / `BACKUP_WEBDAV_PASSWORD` | no | Credentials for the WebDAV folder.                     |
-| `BACKUP_ENCRYPTION_KEY` | no      | Passphrase (16+ characters) to encrypt the copies sent to WebDAV (AES-256-GCM). Decrypt one with `docker exec -i -e BACKUP_ENCRYPTION_KEY='…' anotado node src/decrypt-backup.ts < file.enc > backup.json`. |
+| `BACKUP_ENCRYPTION_KEY` | no      | Passphrase (16+ characters) to encrypt the copies sent to WebDAV (AES-256-GCM). See [WebDAV backup and recovery](#back-up-to-webdav). |
 | `TRASH_DAYS`        | no       | Days notes stay in the trash before being deleted (default `30`).          |
 | `ANOTADO_API_TOKEN` | no       | Token for automations (24+ characters). See [Automations](#automations).    |
 | `TRUST_PROXY`       | no       | `true` (default) behind a reverse proxy; `false` if the port is exposed directly. |
 | `AUTH_HEADER`       | no       | Single sign-on through Authelia, Authentik or another proxy: the header with the signed-in user (e.g. `Remote-User`). |
-| `AUTH_USERS`        | no       | With `AUTH_HEADER`, the proxy users allowed in (comma separated). Empty: all. |
+| `AUTH_USERS`        | no       | Comma-separated proxy identities allowed to sign in as the owner. Required when both `AUTH_HEADER` and additional accounts are enabled. |
 | `VAPID_SUBJECT`     | no       | Contact sent to push services (`mailto:…` or `https://…`).                  |
 | `UPDATE_CHECK`      | no       | `false` to stop checking GitHub once a day for a new release.               |
 | `ANDROID_CERT_FINGERPRINTS` | no | SHA-256 fingerprints (comma separated) of other builds of the Android app, besides the official one. |
@@ -88,9 +94,23 @@ The last command should return `"ok":true` and the version. Configure [HTTPS](#r
 
 Data lives in `/data/anotado.db` (SQLite). By default, the server keeps the last 30 daily backups in `/data/backups/anotado-YYYY-MM-DD.json`. See [Backups and restore](#backups-and-restore).
 
-Backups live on the same disk as the database. To keep a copy elsewhere, set `BACKUP_WEBDAV_URL`
-(for Nextcloud: `https://cloud.example.com/remote.php/dav/files/USER/Anotado/`, with an app password);
-each daily backup is copied there, and retried an hour later if it fails.
+#### Back up to WebDAV
+
+The default daily snapshots share a disk with the database. To keep an off-site copy of the owner's backups, add these entries under `environment` in Compose. For Nextcloud, create the `Anotado` folder first and generate an app password under **Settings → Security**.
+
+```yaml
+      BACKUP_WEBDAV_URL: https://cloud.example.com/remote.php/dav/files/USER/Anotado/
+      BACKUP_WEBDAV_USER: USER
+      BACKUP_WEBDAV_PASSWORD: "${BACKUP_WEBDAV_PASSWORD}"
+```
+
+Set `BACKUP_WEBDAV_PASSWORD` in your private `.env` file. The server retries failed uploads hourly. Check the last upload in **Menu → Server and backups**.
+
+Set `BACKUP_ENCRYPTION_KEY` to encrypt remote copies with AES-256-GCM. **Keep a separate copy of the passphrase.** Local backups remain readable for in-app restores. To recover a remote copy using the same key configured in the container, run the following command and import `backup.json` through **Menu → Import backup**.
+
+```sh
+docker exec -i anotado node src/decrypt-backup.ts < anotado-2026-01-01.json.enc > backup.json
+```
 
 The update check only asks the GitHub API for Anotado's latest public release; nothing about your
 server is sent.
@@ -100,7 +120,7 @@ server is sent.
 | Tag                 | Updated                                                   |
 | ------------------- | --------------------------------------------------------- |
 | `latest`            | On every merge to `main`                                  |
-| `1.7.0`, `1.7`, `1` | When a new version reaches `main` (automatic release)     |
+| `1.7.1`, `1.7`, `1` | When a new version reaches `main` (automatic release)     |
 | `sha-xxxxxxx`       | Each image published by CI                                |
 
 Changes are listed in the [CHANGELOG](CHANGELOG.md) (in Portuguese) and on the
@@ -118,6 +138,29 @@ The example assumes Caddy runs directly on the host. If Caddy and Anotado share 
 use `reverse_proxy anotado:4008`.
 Use HTTPS for the public address and keep port 4008 private.
 
+### Single sign-on with Authelia or Authentik
+
+Anotado can use a trusted reverse proxy to sign you into the original account. This example assumes that Caddy, Authelia and Anotado share a Docker network.
+
+```caddyfile
+notes.example.com {
+    forward_auth authelia:9091 {
+        uri /api/authz/forward-auth
+        copy_headers Remote-User
+    }
+    reverse_proxy anotado:4008
+}
+```
+
+In the Anotado service, add these entries under `environment` and replace `jorge` with the owner's proxy username.
+
+```yaml
+      AUTH_HEADER: Remote-User
+      AUTH_USERS: jorge
+```
+
+Protect the entire site with the proxy, keep port 4008 private and make sure the proxy overwrites the identity header. Anotado reads this header only when `TRUST_PROXY` is enabled. Every identity allowed by `AUTH_USERS` opens the same owner account.
+
 ### Private accounts on one server
 
 Omit `ANOTADO_USERS` to keep the current login. To enable accounts, add `ANOTADO_USERS: "${ANOTADO_USERS}"` under `environment` in Compose. Set this variable in your private `.env` file, replacing the placeholders with distinct passwords of at least eight characters.
@@ -132,7 +175,7 @@ Each additional account has its own database under `DATA_DIR/users/<name>` and d
 
 ## Android app
 
-The [official APK](https://github.com/JorgeS15/Anotado/releases/latest) bundles the interface and uses Android System WebView. Keep WebView up to date. **You do not need Chrome or Brave.**
+The [official APK](https://github.com/JorgeS15/Anotado/releases/download/v1.7.1/anotado-1.7.1.apk) bundles the interface and uses Android System WebView. Keep WebView up to date. **You do not need Chrome or Brave.**
 
 1. Install the APK and open Anotado while connected to your server.
 2. Enter the domain, for example `notes.example.com`, and tap **Open**. The server must be available over HTTPS at the root of the domain. A URL such as `https://example.com/notes` will not work.
@@ -166,10 +209,10 @@ To use a browser, open your server’s HTTPS address and sign in.
 
 The APK and PWA have separate sessions and storage. Before switching, sync pending edits in the original installation. Then sign in to the other one and check that your notes arrived.
 
-## Updating to v1.7.0
+## Updating to v1.7.1
 
-1. On each device, tap the cloud icon and choose **Sync now**. Check that no edits are pending. Save a copy with **Menu → Export backup** before updating.
-2. Update the server first. If you pin the image, change it to `ghcr.io/jorges15/anotado:1.7.0`. Run these commands in the directory containing your Compose file.
+1. On each device, tap the cloud icon and choose **Sync now**. Check that no edits are pending. Save a copy with **Menu → Export backup** before updating. Keep a consistent copy of the server data directory too. A JSON export does not include version history or account settings.
+2. Update the server first. If you pin the image, change it to `ghcr.io/jorges15/anotado:1.7.1`. Run these commands in the directory containing your Compose file.
 
    ```sh
    docker compose pull anotado
@@ -177,21 +220,20 @@ The APK and PWA have separate sessions and storage. Before switching, sync pendi
    ```
 
 3. Check the version at `https://notes.example.com/api/health` using your own domain.
-4. Install the [v1.7.0 APK](https://github.com/JorgeS15/Anotado/releases/latest) over the previous official version without uninstalling or clearing data. In the PWA, choose **Update** when prompted.
+4. Install the [v1.7.1 APK](https://github.com/JorgeS15/Anotado/releases/download/v1.7.1/anotado-1.7.1.apk) over the previous official version without uninstalling or clearing data. In the PWA, choose **Update** when prompted.
 
 Older clients may have settings changes or permanent deletions refused. Update them before retrying.
 
-On first start, the server migrates existing attachments and history automatically. Keep a copy of the data directory before upgrading. An older server requires the pre-upgrade database. Sync transfers changes since the last valid cursor and downloads missing files. Previously viewed history pages can be restored offline when their attachments are cached. Android delivers late reminders for up to 24 hours.
+When upgrading from a version before 1.7.0, the server migrates attachments and history on first start. Downgrading across that migration requires the original database. Sync transfers changes since the last valid cursor and downloads missing files. Previously viewed history pages can be restored offline when their attachments are cached. Android delivers late reminders for up to 24 hours.
 
 ## Organize and edit notes
 
 - Use the folder icon to assign a folder, comma-separated tags and a custom color. Use the same
-  icon in the list to filter by folder and all selected tags.
+  icon in the list to filter by folder and all selected tags. Choose **No folder** to find unfiled notes. Use the pencil to rename a folder or tag across all notes.
 - Attach PNG, JPEG, GIF, WebP, PDF, plain text, CSV, DOCX, XLSX, PPTX, ODT or ODS files with the paperclip.
-  Each note can hold up to 10 files totaling 4 MiB. Tap a file to save a copy. Attachments are available
-  offline, included in JSON backups and increase sync traffic.
+  Each note can hold up to 10 files totaling 4 MiB. Tap an image to preview it in full screen, then choose **Download** to save it. Synced attachments are available offline and included in JSON backups.
 - Select text for bold, italics or strikethrough. Preview hides the Markdown markers.
-  Scroll the toolbar horizontally for undo and redo. Use the magnifier or Ctrl+F to search titles, text and lists.
+  On narrow screens the toolbar wraps onto multiple rows. Use the magnifier or Ctrl+F to search titles, text and lists.
 - Choose a local font, line spacing and accent color under **Menu → Advanced customization**.
 
 ## Sync and recovery
@@ -261,9 +303,16 @@ The full guide, with Home Assistant examples (`rest_command`, and voice with Ass
 
 ## Keyboard shortcuts
 
-`N` new note · `L` new checklist · `/` search · `?` show shortcuts · `Esc` or `Ctrl`+`Enter` close
-the note · `Ctrl`+`P` print it · `Ctrl`+`F` find in note · `Ctrl`+`Z` / `Ctrl`+`Shift`+`Z` undo or redo text edits. In checklists: `Enter` new item, `Tab` sub-item, `Alt`+`↑`/`↓` move it,
-`Ctrl`+`Space` tick it.
+| Shortcut | Action |
+| --- | --- |
+| `N` / `L` | Create a text note or checklist |
+| `/` / `?` | Search or show shortcuts |
+| `Esc` or `Ctrl`+`Enter` | Close the editor |
+| `Ctrl`+`P` | Print the open note |
+| `Ctrl`+`F` | Find text in the open note |
+| `Ctrl`+`Z` / `Ctrl`+`Shift`+`Z` | Undo or redo a text edit |
+
+In checklists, `Enter` creates an item, `Tab` indents it and `Backspace` deletes an empty item. Use `Alt`+`↑`/`↓` to move an item and `Ctrl`+`Space` to toggle it. Hold `Ctrl` while clicking a note to select it. Press `Esc` to clear the selection.
 
 ## Development
 
@@ -284,11 +333,25 @@ android/  Android app with a bundled WebView interface
 e2e/      End-to-end tests (Playwright)
 ```
 
+The client records the revision each edit started from. If two devices change the same content, the server keeps the latest edit and saves the other as a conflict copy. The client uses server time to compensate for differences between device clocks.
+
 ### Build the Android app
 
 To build, run `npm ci && npm run build:android` in `web/`, then `gradle assembleDebug` in `android/`.
-For signed releases, configure the `ANDROID_KEYSTORE` (base64 of the .jks) and
-`ANDROID_KEYSTORE_PASSWORD` repository secrets.
+For signed releases, configure the GitHub Actions secrets `ANDROID_KEYSTORE` (the Base64-encoded keystore) and `ANDROID_KEYSTORE_PASSWORD`. Keep the original key safe. Android requires the same signing identity to install updates over existing installations. Without the secrets, CI produces a debug build and omits the APK from releases.
+
+<details>
+<summary>Create a signing key for a new independent distribution</summary>
+
+```sh
+keytool -genkeypair -keystore anotado.jks -alias anotado -keyalg RSA -keysize 4096 \
+  -validity 10000 -dname "CN=Anotado"
+base64 -w0 anotado.jks
+```
+
+Keep the keystore and its encoded contents private. Never commit them.
+
+</details>
 
 ### Tests
 
@@ -298,9 +361,11 @@ For signed releases, configure the `ANDROID_KEYSTORE` (base64 of the .jks) and
 (cd e2e && npm ci && npx playwright install chromium && npx playwright test)
 ```
 
-To release, bump the version in `server/`, `web/` and `e2e/package.json` (they must match), add a
+### Publish a release
+
+Use the same version in `server/package.json`, `web/package.json` and `e2e/package.json`. Add a
 `## [X.Y.Z]` section to `CHANGELOG.md` and merge to `main`. CI publishes the images, tags `vX.Y.Z`
-and creates the GitHub release.
+and creates the GitHub release. Merges that keep an already published version update the `latest` and commit-specific images without creating another release.
 
 ## License
 

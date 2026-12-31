@@ -1,13 +1,13 @@
 # Anotado
 
-*[English](README.en.md)*
+**Português** · [English](README.en.md)
 
 O Anotado é uma aplicação de notas e listas com contas privadas, alojada no teu próprio servidor Docker.
 Podes editar notas offline na **app Android** ou na **aplicação web (PWA)** e sincronizá-las entre dispositivos.
 
-**[Descarregar o APK oficial](https://github.com/JorgeS15/Anotado/releases/latest)** · [Notas da versão](https://github.com/JorgeS15/Anotado/releases/latest)
+**[Descarregar o APK oficial v1.7.1](https://github.com/JorgeS15/Anotado/releases/download/v1.7.1/anotado-1.7.1.apk)** · [Notas da versão](https://github.com/JorgeS15/Anotado/releases/tag/v1.7.1)
 
-[Instalar o servidor](#instalação-docker) · [Configurar o Android](#app-android) · [Instalar a PWA](#aplicação-web-pwa) · [Atualizar](#atualizar-para-a-v170) · [Resolver problemas de sincronização](#sincronização-e-recuperação)
+[Instalar o servidor](#instalação-docker) · [Configurar o Android](#app-android) · [Instalar a PWA](#aplicação-web-pwa) · [Atualizar](#atualizar-para-a-v171) · [Resolver problemas de sincronização](#sincronização-e-recuperação)
 
 <p align="center">
   <img src="docs/screenshot-desktop.png" alt="O Anotado no PC: notas coloridas em grelha, com checklists e notas de texto" width="640">
@@ -27,6 +27,12 @@ Podes editar notas offline na **app Android** ou na **aplicação web (PWA)** e 
 - **[Automações](docs/automacoes.md)** com Home Assistant, Atalhos do iPhone ou Tasker para criar notas e acrescentar itens a listas.
 
 Consulta o [histórico de versões](CHANGELOG.md) e os [planos de desenvolvimento](ROADMAP.md).
+
+## Novidades da v1.7.1
+
+- Ao eliminares uma nota definitivamente, a app liberta o espaço dos anexos quando nenhuma outra nota, versão local ou edição pendente precisar deles.
+- Quando reabres o histórico, as páginas já consultadas continuam disponíveis offline enquanto o servidor conservar essas versões. Para restaurar uma versão sem rede, os anexos têm de estar no dispositivo.
+- O servidor escreve os backups diários e as exportações JSON uma nota de cada vez. As transferências e os envios para WebDAV usam blocos, mesmo com encriptação. Os backups JSON anteriores continuam a funcionar.
 
 ## Instalação (Docker)
 
@@ -79,7 +85,7 @@ O último comando deve devolver `"ok":true` e a versão. Configura [HTTPS](#cadd
 | `ANOTADO_API_TOKEN` | não        | Token para automações (24+ caracteres). Ver [Automações](docs/automacoes.md). |
 | `TRUST_PROXY`      | não         | `true` (por omissão) atrás do Caddy; `false` se a porta estiver exposta diretamente. |
 | `AUTH_HEADER`      | não         | Login único pelo Authelia, Authentik ou outro proxy: o cabeçalho com o utilizador autenticado (ex.: `Remote-User`). Ver abaixo. |
-| `AUTH_USERS`       | não         | Com `AUTH_HEADER`, os utilizadores do proxy que podem entrar (separados por vírgulas). Vazio: todos. |
+| `AUTH_USERS`       | não         | Identidades do proxy autorizadas a entrar na conta principal, separadas por vírgulas. Obrigatório com `AUTH_HEADER` e contas adicionais ativas. |
 | `VAPID_SUBJECT`    | não         | Contacto enviado aos serviços de notificações (`mailto:…` ou `https://…`). |
 | `UPDATE_CHECK`     | não         | `false` para não verificar uma vez por dia se há uma versão nova no GitHub.  |
 | `ANDROID_CERT_FINGERPRINTS` | não | Impressões digitais SHA-256 (separadas por vírgulas) de outras compilações da app Android, além da oficial. |
@@ -91,24 +97,24 @@ Os dados ficam em `/data/anotado.db` (SQLite). Por omissão, o servidor guarda o
 #### Cópia dos backups para fora do servidor
 
 Os backups ficam no mesmo disco que a base de dados. Para os guardar também noutro sítio, indica
-uma pasta WebDAV; cada backup diário é lá copiado (e reenviado na hora seguinte se falhar):
+uma pasta WebDAV. O servidor envia os backups da conta principal e repete os envios falhados na hora seguinte.
 
 ```yaml
       BACKUP_WEBDAV_URL: https://nuvem.exemplo.pt/remote.php/dav/files/jorge/Anotado/
       BACKUP_WEBDAV_USER: jorge
-      BACKUP_WEBDAV_PASSWORD: palavra-passe-de-aplicacao
+      BACKUP_WEBDAV_PASSWORD: "${BACKUP_WEBDAV_PASSWORD}"
 ```
 
 No Nextcloud, cria antes a pasta `Anotado` e usa uma palavra-passe de aplicação
-(Definições → Segurança). O estado da última cópia aparece em **Menu → Servidor e backups**.
+(Definições → Segurança). Define `BACKUP_WEBDAV_PASSWORD` no ficheiro privado `.env`. O estado da última cópia aparece em **Menu → Servidor e backups**.
 
 Com `BACKUP_ENCRYPTION_KEY` (por exemplo `openssl rand -base64 24`), as cópias remotas saem
 encriptadas (AES-256-GCM, `anotado-AAAA-MM-DD.json.enc`): quem tiver acesso ao Nextcloud ou ao NAS
 não as consegue ler. Os backups locais continuam legíveis, para o restauro na app. **Guarda a
-frase-passe noutro sítio**: sem ela, as cópias remotas não se abrem. Para decifrar uma cópia:
+frase-passe noutro sítio**: sem ela, as cópias remotas não se abrem. Para decifrar uma cópia, usa o contentor configurado com a mesma chave.
 
 ```sh
-docker exec -i -e BACKUP_ENCRYPTION_KEY='a-tua-frase' anotado node src/decrypt-backup.ts < anotado-2026-01-01.json.enc > backup.json
+docker exec -i anotado node src/decrypt-backup.ts < anotado-2026-01-01.json.enc > backup.json
 ```
 
 O `backup.json` importa-se em **Menu → Importar backup**.
@@ -121,10 +127,10 @@ nada sobre o teu servidor.
 | Tag                    | Quando é atualizada                              |
 | ---------------------- | ------------------------------------------------ |
 | `latest`               | A cada merge para `main`                         |
-| `1.7.0`, `1.7`, `1`    | Quando uma versão nova chega ao `main` (release automática) |
+| `1.7.1`, `1.7`, `1`    | Quando uma versão nova chega ao `main` (release automática) |
 | `sha-xxxxxxx`          | Cada imagem publicada pelo CI                    |
 
-Para fixar uma versão, usa por exemplo `ghcr.io/jorges15/anotado:1.7.0`. As alterações de cada versão
+Para fixar uma versão, usa por exemplo `ghcr.io/jorges15/anotado:1.7.1`. As alterações de cada versão
 estão no [CHANGELOG](CHANGELOG.md).
 
 ### Caddy
@@ -155,7 +161,7 @@ notas.teudominio.pt {
 
 ```yaml
       AUTH_HEADER: Remote-User
-      AUTH_USERS: jorge        # opcional
+      AUTH_USERS: jorge        # conta principal
 ```
 
 Põe o site **inteiro** atrás do `forward_auth`: é o proxy que garante que o cabeçalho não vem do
@@ -176,7 +182,7 @@ Cada conta adicional tem a sua base de dados em `DATA_DIR/users/<nome>` e backup
 
 ## App Android
 
-O [APK oficial](https://github.com/JorgeS15/Anotado/releases/latest) inclui a interface e usa o WebView do Android. Mantém o WebView atualizado. **Não precisas de instalar o Chrome nem o Brave.**
+O [APK oficial](https://github.com/JorgeS15/Anotado/releases/download/v1.7.1/anotado-1.7.1.apk) inclui a interface e usa o WebView do Android. Mantém o WebView atualizado. **Não precisas de instalar o Chrome nem o Brave.**
 
 1. Instala o APK e abre o Anotado com ligação ao servidor.
 2. Introduz o domínio, por exemplo `notas.teudominio.pt`, e toca em **Abrir**. O servidor tem de responder por HTTPS na raiz do domínio. Um endereço como `https://exemplo.pt/notas` não funciona.
@@ -211,10 +217,10 @@ Se preferires usar o navegador, abre o endereço HTTPS do servidor e inicia sess
 
 O APK e a PWA têm sessões e armazenamento separados. Antes de mudares de um para o outro, sincroniza as edições pendentes na instalação de origem. Depois inicia sessão na outra e confirma que as notas chegaram.
 
-## Atualizar para a v1.7.0
+## Atualizar para a v1.7.1
 
-1. Em cada dispositivo, toca na nuvem e escolhe **Sincronizar agora**. Confirma que não há alterações pendentes. Guarda uma cópia em **Menu → Exportar backup** antes de atualizar.
-2. Atualiza primeiro o servidor. Se usas uma versão fixa, altera a imagem para `ghcr.io/jorges15/anotado:1.7.0`. Na pasta do ficheiro Compose, executa os comandos abaixo.
+1. Em cada dispositivo, toca na nuvem e escolhe **Sincronizar agora**. Confirma que não há alterações pendentes. Guarda uma cópia em **Menu → Exportar backup** antes de atualizar. Guarda também uma cópia consistente da pasta de dados do servidor. A exportação JSON não inclui o histórico nem as definições das contas.
+2. Atualiza primeiro o servidor. Se usas uma versão fixa, altera a imagem para `ghcr.io/jorges15/anotado:1.7.1`. Na pasta do ficheiro Compose, executa os comandos abaixo.
 
    ```sh
    docker compose pull anotado
@@ -222,21 +228,20 @@ O APK e a PWA têm sessões e armazenamento separados. Antes de mudares de um pa
    ```
 
 3. Confirma a versão em `https://notas.teudominio.pt/api/health`, usando o teu domínio.
-4. Instala o [APK v1.7.0](https://github.com/JorgeS15/Anotado/releases/latest) sobre a versão oficial anterior, sem desinstalar nem limpar os dados. Na PWA, escolhe **Atualizar** quando surgir o aviso.
+4. Instala o [APK v1.7.1](https://github.com/JorgeS15/Anotado/releases/download/v1.7.1/anotado-1.7.1.apk) sobre a versão oficial anterior, sem desinstalar nem limpar os dados. Na PWA, escolhe **Atualizar** quando surgir o aviso.
 
 Clientes antigos podem receber uma recusa ao alterar definições ou esvaziar o lixo. Atualiza-os antes de repetir a operação.
 
-No primeiro arranque, o servidor migra automaticamente os anexos e o histórico. Guarda uma cópia da pasta de dados antes de atualizar. Para voltar a um servidor antigo, usa a base anterior à migração. A sincronização recebe as alterações desde a última revisão válida e descarrega os ficheiros em falta. Podes restaurar versões já consultadas sem rede se os anexos estiverem no dispositivo. O Android entrega lembretes com até 24 horas de atraso.
+Se vieres de uma versão anterior à 1.7.0, o servidor migra os anexos e o histórico no primeiro arranque. Para voltares a uma versão anterior à migração, precisas da base de dados original. A sincronização recebe as alterações desde a última revisão válida e descarrega os ficheiros em falta. Podes restaurar versões já consultadas sem rede se os anexos estiverem no dispositivo. O Android entrega lembretes com até 24 horas de atraso.
 
 ## Organizar e editar notas
 
 - Usa o ícone de pasta no editor para atribuir uma pasta, etiquetas separadas por vírgulas e uma cor.
-  Na lista, o mesmo ícone filtra por pasta e por todas as etiquetas selecionadas.
+  Na lista, o mesmo ícone filtra por pasta e por todas as etiquetas selecionadas. Escolhe **Sem pasta** para encontrar as notas por organizar. Usa o lápis para mudar o nome de uma pasta ou etiqueta em todas as notas.
 - O clipe permite juntar imagens (PNG, JPEG, GIF, WebP), PDF, texto, CSV, DOCX, XLSX, PPTX, ODT e ODS.
-  Cada nota aceita até 10 anexos e 4 MiB no total. Toca num ficheiro para guardar uma cópia.
-  Os anexos ficam disponíveis offline, integram os backups JSON e aumentam o tamanho da sincronização.
+  Cada nota aceita até 10 anexos e 4 MiB no total. Toca numa imagem para a veres em ecrã inteiro e escolhe **Descarregar** para a guardar. Os anexos sincronizados ficam disponíveis offline e integram os backups JSON.
 - Seleciona texto e usa **B**, *I* ou o S rasurado. A pré-visualização mostra a formatação sem
-  os marcadores Markdown. Desliza a barra de ferramentas para ver mais ações, incluindo desfazer e refazer.
+  os marcadores Markdown. Em ecrãs estreitos, as ferramentas distribuem-se por várias linhas.
 - A lupa do editor ou Ctrl+F procura no título, texto e itens da lista. Usa as setas para navegar.
 - Em **Menu → Personalização avançada**, escolhe a letra, o espaçamento e a cor de destaque deste dispositivo.
 
@@ -389,3 +394,7 @@ com atualizações de dependências.
    com as notas dessa secção do CHANGELOG. Não é preciso fazer mais nada.
 
 Os merges sem mudança de versão atualizam `latest` e a imagem identificada pelo commit, sem criar uma nova release.
+
+## Licença
+
+Consulta a [licença](LICENSE).
