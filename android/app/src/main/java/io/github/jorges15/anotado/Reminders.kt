@@ -13,6 +13,7 @@ import org.json.JSONObject
 /** A single wakeup for the next group, regardless of how many notes have reminders. */
 object Reminders {
     private const val CHANNEL = "reminders"
+    private const val GRACE_MS = 24 * 60 * 60 * 1000L
     private const val KEY = "schedule"
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     private fun prefs(c: Context) = c.getSharedPreferences("reminders", Context.MODE_PRIVATE)
@@ -56,7 +57,7 @@ object Reminders {
             if (id.isBlank() || id.length > 256 || at <= 0) continue
             val prior = old.optJSONObject(id)
             val same = prior?.optLong("at") == at
-            if (at <= now && !same) continue
+            if (at < now - GRACE_MS) continue
             next.put(id, JSONObject().put("at", at)
                 .put("title", item.optString("title").take(100))
                 .put("sent", same && prior?.optBoolean("sent") == true))
@@ -85,7 +86,7 @@ object Reminders {
             val at = entry.getLong("at")
             if (at > now) {
                 earliest = minOf(earliest ?: at, at)
-            } else if (enabled(c)) {
+            } else if (at >= now - GRACE_MS && enabled(c)) {
                 notify(c, id, entry.optString("title"))
                 entry.put("sent", true)
             }

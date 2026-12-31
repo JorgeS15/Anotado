@@ -1,3 +1,4 @@
+import { apiUrl } from './account';
 import { clientId } from './clock';
 
 /** Web Push on this device, for reminders. */
@@ -9,7 +10,7 @@ function supported() {
 }
 
 async function post(path: string, body: unknown) {
-  const res = await fetch(path, {
+  const res = await fetch(apiUrl(path), {
     method: 'POST',
     credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-Client-Id': clientId },
@@ -47,7 +48,7 @@ export async function enablePush(): Promise<PushState> {
   if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'off';
   const reg = await registration();
   if (!reg) return 'unsupported';
-  const { publicKey } = await fetch('/api/push/key', { credentials: 'same-origin' }).then((r) => r.json());
+  const { publicKey } = await fetch(apiUrl('/api/push/key'), { credentials: 'same-origin' }).then((r) => r.json());
   if (!publicKey) return 'unsupported';
   let sub = await reg.pushManager.getSubscription();
   // A subscription made for another server key cannot be used.
@@ -65,8 +66,8 @@ export async function disablePush(): Promise<PushState> {
   const reg = supported() ? await registration() : undefined;
   const sub = await reg?.pushManager.getSubscription();
   if (sub) {
-    await post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
     await sub.unsubscribe();
+    void post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
   }
   return 'off';
 }

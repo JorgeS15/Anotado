@@ -2,12 +2,12 @@
 
 *[Português](README.md)*
 
-Anotado is a single-user notes and checklist app you host on your own Docker server.
+Anotado is a notes and checklist app with private accounts you host on your own Docker server.
 Edit notes offline in the **Android app** or **web app (PWA)** and sync across devices.
 
-**[Download the official v1.6.1 APK](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk)** · [Release notes](https://github.com/JorgeS15/Anotado/releases/tag/v1.6.1)
+**[Download the official APK](https://github.com/JorgeS15/Anotado/releases/latest)** · [Release notes](https://github.com/JorgeS15/Anotado/releases/latest)
 
-[Install the server](#install-docker) · [Set up Android](#android-app) · [Install the PWA](#web-app-pwa) · [Update](#updating-to-v161) · [Troubleshoot sync](#sync-and-recovery)
+[Install the server](#install-docker) · [Set up Android](#android-app) · [Install the PWA](#web-app-pwa) · [Update](#updating-to-v170) · [Troubleshoot sync](#sync-and-recovery)
 
 <p align="center">
   <img src="docs/screenshot-desktop.png" alt="Anotado on a computer: colourful notes in a grid, with checklists and text notes" width="640">
@@ -66,6 +66,7 @@ The last command should return `"ok":true` and the version. Configure [HTTPS](#r
 
 | Variable            | Required | Description                                                                 |
 | ------------------- | -------- | --------------------------------------------------------------------------- |
+| `ANOTADO_USERS` | no | Additional private accounts as a JSON object. See below. |
 | `ANOTADO_PASSWORD`  | yes      | Initial password. Changing the environment value overrides the in-app password and signs out all devices.                         |
 | `PORT`              | no       | HTTP port (default `4008`).                                                 |
 | `SESSION_SECRET`    | no       | Session secret. If unset, one is generated and stored in the database.      |
@@ -99,7 +100,7 @@ server is sent.
 | Tag                 | Updated                                                   |
 | ------------------- | --------------------------------------------------------- |
 | `latest`            | On every merge to `main`                                  |
-| `1.6.1`, `1.6`, `1` | When a new version reaches `main` (automatic release)     |
+| `1.7.0`, `1.7`, `1` | When a new version reaches `main` (automatic release)     |
 | `sha-xxxxxxx`       | Each image published by CI                                |
 
 Changes are listed in the [CHANGELOG](CHANGELOG.md) (in Portuguese) and on the
@@ -117,9 +118,21 @@ The example assumes Caddy runs directly on the host. If Caddy and Anotado share 
 use `reverse_proxy anotado:4008`.
 Use HTTPS for the public address and keep port 4008 private.
 
+### Private accounts on one server
+
+Omit `ANOTADO_USERS` to keep the current login. To enable accounts, add `ANOTADO_USERS: "${ANOTADO_USERS}"` under `environment` in Compose. Set this variable in your private `.env` file, replacing the placeholders with distinct passwords of at least eight characters.
+
+```dotenv
+ANOTADO_USERS='{"ana":"<password-ana>","rui":"<password-rui>"}'
+```
+
+Run `docker compose up -d`. Use the same server address and sign in as `admin` with the existing password or enter the additional username and password. Names start with a lowercase ASCII letter and accept lowercase letters, digits, hyphens and underscores up to 32 characters. Sign out before switching users. Use separate browser or device profiles on shared devices because offline data lives locally.
+
+Each additional account has its own database under `DATA_DIR/users/<name>` and daily backups under `BACKUP_DIR/users/<name>`. Removing an entry disables server access after restart and retains the data. Reusing the name reopens that library. There is no public registration or note sharing. The API token, WebDAV uploads and proxy login apply to the original account only. With proxy login, explicitly restrict `AUTH_USERS` to the owner.
+
 ## Android app
 
-The [official APK](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk) bundles the interface and uses Android System WebView. Keep WebView up to date. **You do not need Chrome or Brave.**
+The [official APK](https://github.com/JorgeS15/Anotado/releases/latest) bundles the interface and uses Android System WebView. Keep WebView up to date. **You do not need Chrome or Brave.**
 
 1. Install the APK and open Anotado while connected to your server.
 2. Enter the domain, for example `notes.example.com`, and tap **Open**. The server must be available over HTTPS at the root of the domain. A URL such as `https://example.com/notes` will not work.
@@ -153,10 +166,10 @@ To use a browser, open your server’s HTTPS address and sign in.
 
 The APK and PWA have separate sessions and storage. Before switching, sync pending edits in the original installation. Then sign in to the other one and check that your notes arrived.
 
-## Updating to v1.6.1
+## Updating to v1.7.0
 
 1. On each device, tap the cloud icon and choose **Sync now**. Check that no edits are pending. Save a copy with **Menu → Export backup** before updating.
-2. Update the server first. If you pin the image, change it to `ghcr.io/jorges15/anotado:1.6.1`. Run these commands in the directory containing your Compose file.
+2. Update the server first. If you pin the image, change it to `ghcr.io/jorges15/anotado:1.7.0`. Run these commands in the directory containing your Compose file.
 
    ```sh
    docker compose pull anotado
@@ -164,9 +177,11 @@ The APK and PWA have separate sessions and storage. Before switching, sync pendi
    ```
 
 3. Check the version at `https://notes.example.com/api/health` using your own domain.
-4. Install the [v1.6.1 APK](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk) over the previous official version without uninstalling or clearing data. In the PWA, choose **Update** when prompted.
+4. Install the [v1.7.0 APK](https://github.com/JorgeS15/Anotado/releases/latest) over the previous official version without uninstalling or clearing data. In the PWA, choose **Update** when prompted.
 
 Older clients may have settings changes or permanent deletions refused. Update them before retrying.
+
+On first start, the server migrates existing attachments and history automatically. Keep a copy of the data directory before upgrading. An older server requires the pre-upgrade database. Sync transfers changes since the last valid cursor and downloads missing files. Previously viewed history pages can be restored offline when their attachments are cached. Android delivers late reminders for up to 24 hours.
 
 ## Organize and edit notes
 

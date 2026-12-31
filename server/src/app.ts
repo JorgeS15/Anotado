@@ -41,6 +41,8 @@ export type ServerEvent =
 
 export interface AppOptions {
   store: Store;
+  account?: string;
+  multiUser?: boolean;
   password: string;
   secret: string;
   webDir?: string;
@@ -79,6 +81,8 @@ export function createApp({
   password,
   secret,
   webDir,
+  account = '',
+  multiUser = false,
   version = 'dev',
   trashDays = 30,
   trustProxy = true,
@@ -95,7 +99,7 @@ export function createApp({
 }: AppOptions) {
   const log = logger;
   const app = new Hono();
-  const passkeys = new Passkeys(store);
+  const passkeys = new Passkeys(store, account);
   const credentials = new Credentials(password, store);
   const sessions = new Sessions(secret, credentials.sessionTag(), store, Number(store.getMeta('session_epoch') ?? 0) || 0);
   const limiter = new LoginLimiter();
@@ -213,6 +217,7 @@ export function createApp({
     }
     return c.json({
       authenticated,
+      ...(multiUser && { multiUser }),
       now: Date.now(),
       version,
       // Lets the login screen offer "Entrar com passkey" only when one exists.
@@ -399,18 +404,34 @@ export function createApp({
     return c.json({ ok: true });
   });
 
+  app.get('/api/attachments/:id', (c) => {
+    const data = store.attachment(c.req.param('id'));
+    c.header('Cache-Control', 'private, no-store');
+    return data ? c.json({ data }) : c.json({ error: 'not found' }, 404);
+  });
+
   app.get('/api/notes', (c) => {
     const generation = store.getMeta('notes-generation');
     const unchanged = !!generation && c.req.header('X-Notes-Generation') === generation;
     c.header('Cache-Control', 'no-store');
     return c.json({
-      ...(unchanged ? { unchanged: true } : { notes: store.all() }),
+      ...(unchanged ? { unchanged: true } : c.req.header('X-Anotado-Sync') === '2'
+        ? store.syncSince(c.req.header('X-Notes-Generation')) : { notes: store.all() }),
+      attachmentRefs: true,
       generation, guardedDeletes: true, noteDetails: true, now: Date.now(),
     });
   });
 
   app.put('/api/notes/:id', async (c) => {
     const body = await c.req.json();
+    const compact = c.req.header('X-Anotado-Sync') === '2';
+    if (compact && Array.isArray(body?.details?.files) && body.details.files.length <= 10) {
+      for (const file of body.details.files) {
+        if (file?.data || typeof file?.blob !== 'string') continue;
+        file.data = store.attachment(file.blob);
+        if (!file.data) return c.json({ error: 'missing attachment' }, 424);
+      }
+    }
     const note = validateNote(body);
     if (note.id !== c.req.param('id')) throw new ValidationError('id mismatch');
     if (store.wasRemoved(note.id)) return c.json({ error: 'note removed' }, 410);
@@ -422,11 +443,21 @@ export function createApp({
     const result = store.upsert(note, { base, client: clientId(c) });
     if (result.applied) broadcast({ type: 'upsert', note: result.note });
     if (result.conflict) broadcast({ type: 'upsert', note: result.conflict });
+    if (compact) return c.json({
+      ...result, note: store.get(note.id, false),
+      ...(result.conflict && { conflict: store.get(result.conflict.id, false) }),
+    });
     return c.json(result);
   });
 
   app.get('/api/notes/:id/versions', (c) => {
     const id = validateId(c.req.param('id'));
+    if (c.req.header('X-Anotado-Sync') === '2') {
+      const before = Number(c.req.query('before') ?? Number.MAX_SAFE_INTEGER);
+      if (!Number.isSafeInteger(before)) throw new ValidationError('invalid cursor');
+      const versions = store.versions(id, before, 11, false);
+      return c.json({ versions: versions.slice(0, 10), more: versions.length > 10 });
+    }
     return c.json({ versions: store.versions(id) });
   });
 
@@ -542,7 +573,7 @@ export function createApp({
   // --- Server status and backups ----------------------------------------------
 
   app.get('/api/status', (c) => {
-    const notes = store.all();
+    const notes = store.all(false);
     const backups = backupDir ? listBackups(backupDir) : [];
     let dbSize = 0;
     for (const file of dbFile ? [dbFile, `${dbFile}-wal`] : []) {
@@ -698,7 +729,8 @@ export function createApp({
           }
           return;
         }
-        queue.push(event);
+        queue.push(event.type === 'upsert' && event.note.details?.files.length && c.req.query('sync') === '2'
+          ? { type: 'reload' } : event);
         wake?.();
       };
       listeners.add(listener);

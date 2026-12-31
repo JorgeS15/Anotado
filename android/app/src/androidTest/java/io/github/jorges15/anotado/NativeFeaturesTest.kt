@@ -50,6 +50,13 @@ class NativeFeaturesTest {
         assertEquals("{}", agenda())
         assertFalse(Reminders.scheduled(context, "one", at + 60000))
         replace(at - 700000)
+        assertTrue(agenda().contains((at - 700000).toString()))
+        val delivered = org.json.JSONObject(agenda())
+        delivered.getJSONObject("one").put("sent", true)
+        reminders.edit().putString("schedule", delivered.toString()).commit()
+        replace(at - 700000)
+        assertTrue(org.json.JSONObject(agenda()).getJSONObject("one").getBoolean("sent"))
+        replace(at - 90000000)
         assertEquals("{}", agenda())
     }
 

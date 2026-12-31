@@ -59,10 +59,10 @@ Entrar com passkey, lista de sessões, mudar a password na app, verificação em
 
 ## Fora do âmbito
 
-- **Vários utilizadores e partilha de notas** — o Anotado é pessoal: um utilizador, um servidor.
+- **Partilha de notas** — as contas no mesmo servidor têm bibliotecas privadas.
 - **Encriptação ponta a ponta** — o servidor é teu e está atrás de HTTPS. Encriptar tudo no dispositivo impediria as automações, o texto das notificações e a recuperação de uma frase-passe esquecida.
-- **Widget no ecrã inicial do Android** — a app Android abre a PWA (Trusted Web Activity); um widget exigiria uma app nativa à parte.
-- **Pastas, etiquetas e ligações entre notas** — as cores fazem de categorias, de propósito.
+- **Widget no ecrã inicial do Android**.
+- **Ligações entre notas**.
 
 ---
 

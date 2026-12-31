@@ -2,12 +2,12 @@
 
 *[English](README.en.md)*
 
-O Anotado é uma aplicação de notas e listas para um utilizador, alojada no teu próprio servidor Docker.
+O Anotado é uma aplicação de notas e listas com contas privadas, alojada no teu próprio servidor Docker.
 Podes editar notas offline na **app Android** ou na **aplicação web (PWA)** e sincronizá-las entre dispositivos.
 
-**[Descarregar o APK oficial v1.6.1](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk)** · [Notas da versão](https://github.com/JorgeS15/Anotado/releases/tag/v1.6.1)
+**[Descarregar o APK oficial](https://github.com/JorgeS15/Anotado/releases/latest)** · [Notas da versão](https://github.com/JorgeS15/Anotado/releases/latest)
 
-[Instalar o servidor](#instalação-docker) · [Configurar o Android](#app-android) · [Instalar a PWA](#aplicação-web-pwa) · [Atualizar](#atualizar-para-a-v161) · [Resolver problemas de sincronização](#sincronização-e-recuperação)
+[Instalar o servidor](#instalação-docker) · [Configurar o Android](#app-android) · [Instalar a PWA](#aplicação-web-pwa) · [Atualizar](#atualizar-para-a-v170) · [Resolver problemas de sincronização](#sincronização-e-recuperação)
 
 <p align="center">
   <img src="docs/screenshot-desktop.png" alt="O Anotado no PC: notas coloridas em grelha, com checklists e notas de texto" width="640">
@@ -66,6 +66,7 @@ O último comando deve devolver `"ok":true` e a versão. Configura [HTTPS](#cadd
 
 | Variável           | Obrigatória | Descrição                                                                    |
 | ------------------ | ----------- | ---------------------------------------------------------------------------- |
+| `ANOTADO_USERS` | não | Contas privadas adicionais em formato JSON. Ver abaixo. |
 | `ANOTADO_PASSWORD` | sim         | Password de acesso inicial. Pode ser mudada na app (Menu → Segurança e sessões); mudar esta variável volta a dar-lhe prioridade, por exemplo se esqueceres a da app. |
 | `PORT`             | não         | Porta HTTP (por omissão `4008`).                                             |
 | `SESSION_SECRET`   | não         | Segredo das sessões. Se não for definido, é gerado e guardado na base de dados. |
@@ -120,10 +121,10 @@ nada sobre o teu servidor.
 | Tag                    | Quando é atualizada                              |
 | ---------------------- | ------------------------------------------------ |
 | `latest`               | A cada merge para `main`                         |
-| `1.6.1`, `1.6`, `1`    | Quando uma versão nova chega ao `main` (release automática) |
+| `1.7.0`, `1.7`, `1`    | Quando uma versão nova chega ao `main` (release automática) |
 | `sha-xxxxxxx`          | Cada imagem publicada pelo CI                    |
 
-Para fixar uma versão, usa por exemplo `ghcr.io/jorges15/anotado:1.6.1`. As alterações de cada versão
+Para fixar uma versão, usa por exemplo `ghcr.io/jorges15/anotado:1.7.0`. As alterações de cada versão
 estão no [CHANGELOG](CHANGELOG.md).
 
 ### Caddy
@@ -161,9 +162,21 @@ Põe o site **inteiro** atrás do `forward_auth`: é o proxy que garante que o c
 browser. O Anotado só o lê com `TRUST_PROXY` ligado (o valor por omissão). A password, as passkeys e
 a verificação em dois passos continuam a funcionar.
 
+### Contas privadas no mesmo servidor
+
+Sem `ANOTADO_USERS`, o início de sessão mantém-se igual. Para adicionar contas, coloca `ANOTADO_USERS: "${ANOTADO_USERS}"` em `environment` no Compose. Define a variável no ficheiro privado `.env` e substitui os exemplos por palavras-passe diferentes com pelo menos oito caracteres.
+
+```dotenv
+ANOTADO_USERS='{"ana":"<password-ana>","rui":"<password-rui>"}'
+```
+
+Executa `docker compose up -d`. Usa o mesmo endereço e entra como `admin` com a palavra-passe atual ou com o nome e a palavra-passe de outra conta. Os nomes começam por uma letra minúscula de a a z e podem incluir letras minúsculas sem acentos, algarismos, hífen e sublinhado até 32 caracteres. Termina a sessão antes de trocar de conta. Em dispositivos partilhados, usa perfis separados porque a app guarda dados locais para funcionar offline.
+
+Cada conta adicional tem a sua base de dados em `DATA_DIR/users/<nome>` e backups diários em `BACKUP_DIR/users/<nome>`. Remover a entrada desativa o acesso ao servidor após o reinício e conserva os dados. Reutilizar o nome reabre a mesma biblioteca. Não há registo público nem partilha de notas. O token da API, o envio para WebDAV e o acesso pelo proxy aplicam-se apenas à conta original. Se usas login pelo proxy, limita explicitamente `AUTH_USERS` ao proprietário.
+
 ## App Android
 
-O [APK oficial](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk) inclui a interface e usa o WebView do Android. Mantém o WebView atualizado. **Não precisas de instalar o Chrome nem o Brave.**
+O [APK oficial](https://github.com/JorgeS15/Anotado/releases/latest) inclui a interface e usa o WebView do Android. Mantém o WebView atualizado. **Não precisas de instalar o Chrome nem o Brave.**
 
 1. Instala o APK e abre o Anotado com ligação ao servidor.
 2. Introduz o domínio, por exemplo `notas.teudominio.pt`, e toca em **Abrir**. O servidor tem de responder por HTTPS na raiz do domínio. Um endereço como `https://exemplo.pt/notas` não funciona.
@@ -198,10 +211,10 @@ Se preferires usar o navegador, abre o endereço HTTPS do servidor e inicia sess
 
 O APK e a PWA têm sessões e armazenamento separados. Antes de mudares de um para o outro, sincroniza as edições pendentes na instalação de origem. Depois inicia sessão na outra e confirma que as notas chegaram.
 
-## Atualizar para a v1.6.1
+## Atualizar para a v1.7.0
 
 1. Em cada dispositivo, toca na nuvem e escolhe **Sincronizar agora**. Confirma que não há alterações pendentes. Guarda uma cópia em **Menu → Exportar backup** antes de atualizar.
-2. Atualiza primeiro o servidor. Se usas uma versão fixa, altera a imagem para `ghcr.io/jorges15/anotado:1.6.1`. Na pasta do ficheiro Compose, executa os comandos abaixo.
+2. Atualiza primeiro o servidor. Se usas uma versão fixa, altera a imagem para `ghcr.io/jorges15/anotado:1.7.0`. Na pasta do ficheiro Compose, executa os comandos abaixo.
 
    ```sh
    docker compose pull anotado
@@ -209,9 +222,11 @@ O APK e a PWA têm sessões e armazenamento separados. Antes de mudares de um pa
    ```
 
 3. Confirma a versão em `https://notas.teudominio.pt/api/health`, usando o teu domínio.
-4. Instala o [APK v1.6.1](https://github.com/JorgeS15/Anotado/releases/download/v1.6.1/anotado-1.6.1.apk) sobre a versão oficial anterior, sem desinstalar nem limpar os dados. Na PWA, escolhe **Atualizar** quando surgir o aviso.
+4. Instala o [APK v1.7.0](https://github.com/JorgeS15/Anotado/releases/latest) sobre a versão oficial anterior, sem desinstalar nem limpar os dados. Na PWA, escolhe **Atualizar** quando surgir o aviso.
 
 Clientes antigos podem receber uma recusa ao alterar definições ou esvaziar o lixo. Atualiza-os antes de repetir a operação.
+
+No primeiro arranque, o servidor migra automaticamente os anexos e o histórico. Guarda uma cópia da pasta de dados antes de atualizar. Para voltar a um servidor antigo, usa a base anterior à migração. A sincronização recebe as alterações desde a última revisão válida e descarrega os ficheiros em falta. Podes restaurar versões já consultadas sem rede se os anexos estiverem no dispositivo. O Android entrega lembretes com até 24 horas de atraso.
 
 ## Organizar e editar notas
 
