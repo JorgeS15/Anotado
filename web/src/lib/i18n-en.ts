@@ -1,5 +1,10 @@
 /** English texts, by their Portuguese original (see i18n.ts). */
 export const en: Record<string, string> = {
+  "Versão guardada como nova nota.": "Version saved as a new note.",
+  "Não foi possível guardar a cópia.": "Could not save the copy.",
+  "Guardar esta versão como nova nota": "Save this version as a new note",
+  "Sincroniza as alterações desta nota antes de restaurar uma versão.": "Sync changes to this note before restoring a version.",
+  "Em atraso": "Overdue",
   "Conflito nos dados da nota. Escolhe os valores a manter.": "Note properties conflict. Choose which values to keep.",
   "Alterações incompatíveis em dois separadores. Escolhe os valores a manter.": "Two tabs made conflicting changes. Choose which values to keep.",
   "Usar os valores do outro separador": "Use values from the other tab",

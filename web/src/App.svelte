@@ -303,7 +303,11 @@
       groups.at(-1)!.notes.push(note);
     }
     const past = visible.filter((n) => n.reminder_at! < nowTs).reverse();
-    if (past.length) groups.push({ label: t('Passados'), notes: past });
+    const cutoff = nowTs - 24 * 60 * 60 * 1000;
+    const recent = past.filter(n => n.reminder_at! >= cutoff);
+    const overdue = past.filter(n => n.reminder_at! < cutoff);
+    if (recent.length) groups.push({ label: t('Passados'), notes: recent });
+    if (overdue.length) groups.push({ label: t('Em atraso'), notes: overdue });
     return groups;
   });
 
