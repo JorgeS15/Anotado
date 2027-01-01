@@ -5,6 +5,17 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
 ## [Unreleased]
 
+## [1.7.2] - 2027-01-01
+
+### Corrigido
+
+- Preserva edições offline concorrentes em dois separadores e evita cópias repetidas quando uma resposta de sincronização se perde.
+- Restaurar uma versão sem detalhes também remove os anexos, a pasta e as etiquetas no servidor.
+- Terminar sessão cancela transferências de anexos e protege a limpeza dos dados locais.
+- Combina alterações independentes à cor, arquivo, fixação, lixo e lembrete. A sincronização permite escolher os valores a manter em caso de conflito no lixo ou no lembrete.
+- A sincronização manual deteta eliminações mesmo quando outro separador já atualizou a lista.
+- O servidor repete entregas Web Push com falhas temporárias apenas para os dispositivos afetados, durante até 24 horas.
+
 ## [1.7.1] - 2026-12-31
 
 - A eliminação definitiva limpa os anexos locais sem referências e preserva os ficheiros usados por outras notas, versões guardadas e edições por sincronizar.

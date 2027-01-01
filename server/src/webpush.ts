@@ -81,7 +81,7 @@ export function encryptPayload(
 
 const log = createLogger();
 
-export type SendResult = 'sent' | 'gone' | 'failed';
+export type SendResult = 'sent' | 'gone' | 'failed' | 'retry';
 
 /** Sends one notification. "gone" means the subscription expired and should be forgotten. */
 export async function sendPush(
@@ -107,11 +107,11 @@ export async function sendPush(
     if (res.status === 404 || res.status === 410) return 'gone';
     if (!res.ok) {
       log.warn('push failed', { status: res.status, service: new URL(subscription.endpoint).host, body: (await res.text().catch(() => '')).slice(0, 200) });
-      return 'failed';
+      return [408, 425, 429].includes(res.status) || res.status >= 500 ? 'retry' : 'failed';
     }
     return 'sent';
   } catch (err) {
     log.warn('push failed', { service: new URL(subscription.endpoint).host, reason: err instanceof Error ? err.message : String(err) });
-    return 'failed';
+    return 'retry';
   }
 }
