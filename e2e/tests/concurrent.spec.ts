@@ -176,3 +176,40 @@ test.describe('offline restart', () => {
     await expect.poll(() => pending(second)).toEqual(original);
   });
 });
+
+test('an acknowledgement midway through dragging keeps the live checklist order', async ({page}) => {
+  await login(page);
+  const id = 'drag-' + Date.now();
+  const url = '/api/notes/' + id;
+  const items = ['First', 'Middle', 'Last'].map(text => ({ id: text, text, done: false }));
+  await page.request.put(url, { data: { id, title: id, type: 'checklist', content: '', items, updated_at: Date.now() } });
+  await card(page, id).click();
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let ready = false;
+  await page.route('**' + url, async route => {
+    const response = await route.fetch();
+    ready = true;
+    await gate;
+    await route.fulfill({ response });
+  });
+  await page.locator('.editor [title="Fixar"]').click();
+  await expect.poll(() => ready).toBe(true);
+  const rows = page.locator('.editor li');
+  const from = (await rows.nth(2).locator('.grip').boundingBox())!;
+  const to = (await rows.first().boundingBox())!;
+  const x = from.x + from.width / 2;
+  await page.mouse.move(x, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, to.y + to.height / 2, { steps: 8 });
+  await expect(rows.first().locator('textarea')).toHaveValue('Last');
+  release();
+  await expect.poll(() => pending(page)).toEqual([]);
+  await page.mouse.up();
+  await expect(rows.first().locator('textarea')).toHaveValue('Last');
+  await page.keyboard.press('Escape');
+  await expect.poll(async () => {
+    const { notes } = await (await page.request.get('/api/notes')).json();
+    return notes.find((n: { id: string }) => n.id === id).items[0].text;
+  }).toBe('Last');
+});

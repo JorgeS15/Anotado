@@ -1089,7 +1089,7 @@ class NoteStore {
               delete this.rejected[id];
               delete this.metadataConflicts[id];
               if ((this.versions.get(id) ?? 0) === version && !this.dirty.has(id)) {
-                await this.applyRemote(res.note, true);
+                await this.applyRemote(res.note, true, own && res.applied ? entry.note : undefined);
               } else if (own && res.applied && local) {
                 for (const key of ['pinned', 'archived', 'deleted_at', 'reminder_at', 'color'] as const) {
                   if (local[key] === entry.note[key]) Object.assign(local, { [key]: res.note[key] });
@@ -1314,14 +1314,21 @@ class NoteStore {
     return this.pending || this.settingsConflict ? 'blocked' : 'ok';
   }
 
-  private applyRemote(note: Note, force = false) {
+  private applyRemote(note: Note, force = false, sent?: Note) {
     // A pending local edit is pushed later; the server then decides, keeping a copy on conflict.
     if (!force && this.hasPending(note.id)) return;
     const local = this.notes[note.id];
     if (!force && local && local.updated_at > note.updated_at) return;
     note.synced = note.updated_at;
     this.bases.set(note.id, snapshot(note));
-    this.notes[note.id] = note;
+    // The checklist mutates its order during a drag and commits on pointerup.
+    // Keep the live item references when the server only echoes the submitted list.
+    if (local && sent && note.type === 'checklist' && sent.type === note.type &&
+        JSON.stringify(sent.items) === JSON.stringify(note.items)) {
+      Object.assign(local, { ...note, items: local.items, details: note.details });
+    } else {
+      this.notes[note.id] = note;
+    }
     this.changed(note.id);
     return saveNotes([snapshot(note)]).catch(() => { this.storageError = true; });
   }
