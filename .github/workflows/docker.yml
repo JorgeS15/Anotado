@@ -117,11 +117,11 @@ jobs:
         with:
           name: web-android
           path: web/dist-android
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.14.3'
       # The signing key is the repository secret ANDROID_KEYSTORE (base64 of the .jks file)
@@ -179,11 +179,11 @@ jobs:
         with:
           name: web-android
           path: web/dist-android
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 17
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.14.3'
       - name: Enable KVM
