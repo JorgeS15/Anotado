@@ -112,7 +112,11 @@ test('a failed local read is not an empty notebook', async ({ page }) => {
 });
 
 test('delayed settings reads cannot overwrite an offline colour rename', async ({ page }) => {
+  // Let the initial read finish so the explicit sync below is not coalesced with it.
+  const startup = page.waitForResponse(r => r.url().endsWith('/api/settings'));
   await login(page);
+  await (await startup).finished();
+  await page.waitForFunction(() => localStorage.getItem('anotado:settings') !== null);
   const gate = barrier();
   const ready = barrier();
   await page.route('**/api/settings', async route => {

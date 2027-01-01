@@ -219,3 +219,41 @@ test('upgrading push ownership clears legacy deliveries once and keeps notes', t
   assert.equal(check.prepare('SELECT COUNT(*) AS n FROM push_jobs').get()?.n, 0);
   check.close();
 });
+
+test('a late creation reply preserves both bodies and independent metadata', () => {
+  for (const updated_at of [2000, 4000]) {
+    const db = new Store(':memory:');
+    const first = { client: 'a', operation: 'create', origin: 'first' };
+    db.upsert(makeNote(), first);
+    db.upsert(makeNote({ content: 'remote', pinned: true, updated_at: 3000 }), { client: 'b', base: 1000 });
+    const res = db.upsert(makeNote({ content: 'local', updated_at }), { ...first, operation: 'second' });
+    assert.equal(res.note.pinned, true);
+    assert.deepEqual(db.all().map(n => n.content).sort(), ['local', 'remote']);
+    db.close();
+  }
+});
+
+test('retry receipts survive restarts and more than 128 subsequent edits', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'anotado-retry-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'notes.db');
+  let db = new Store(file);
+  db.upsert(makeNote());
+  const sent = makeNote({ content: 'once', updated_at: 1200 });
+  const operation = { client: 'b', operation: 'original', base: 1000 };
+  db.upsert(sent, operation);
+  for (let i = 1; i <= 129; i++) {
+    db.upsert(makeNote({ content: 'remote ' + i, updated_at: 1200 + i }),
+      { client: 'a', operation: 'edit' + i, base: 1199 + i });
+    if (i < 127) continue;
+    db.close();
+    db = new Store(file);
+    const replay = db.upsert(sent, operation);
+    assert.equal(replay.applied, false);
+    assert.equal(replay.note.content, 'remote ' + i);
+    assert.equal(db.all().length, 1);
+  }
+  db.upsert({ ...sent, content: 'different' }, { ...operation, operation: 'distinct' });
+  assert.equal(db.all().length, 2);
+  db.close();
+});

@@ -444,7 +444,10 @@ export function createApp({
     if (operation !== undefined && (typeof operation !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(operation)))
       throw new ValidationError('invalid operation');
     const choice = typeof body.choice?.local === 'boolean' ? body.choice : undefined;
-    const result = store.upsert(note, { base, client: clientId(c), operation, choice });
+    const origin = body.origin;
+    if (origin !== undefined && (typeof origin !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(origin)))
+      throw new ValidationError('invalid origin');
+    const result = store.upsert(note, { base, client: clientId(c), operation, choice, origin });
     if (result.metadataConflict) return c.json({ error: 'metadata conflict', revision: result.note.updated_at }, 409);
     if (result.applied) broadcast({ type: 'upsert', note: result.note });
     if (result.conflict) broadcast({ type: 'upsert', note: result.conflict });
@@ -476,6 +479,10 @@ export function createApp({
     const current = store.get(id);
     const version = store.version(id, Number(c.req.param('version')));
     if (!current || !version) return c.json({ error: 'not found' }, 404);
+    const expected = c.req.header('X-Note-Revision');
+    if (expected !== undefined && expected !== String(current.updated_at)) {
+      return c.json({ error: 'note changed' }, 409);
+    }
     const { type, title, content, items, details } = version.note;
     const restored = { ...current, type, title, content, items, details, updated_at: Math.max(Date.now(), current.updated_at + 1) };
     const result = store.upsert(restored, { client: clientId(c), forceVersion: true });

@@ -20,10 +20,12 @@ import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVe
 
 type OutboxEntry = ({ kind: 'put'; note: Note } | { kind: 'delete'; id: string; base?: number }) & {
   revision?: string;
+  origin?: string;
   editor?: string;
   fork?: { id: string; source?: string; revision: string };
   choice?: Choice;
   alternative?: Partial<Note>;
+  remaining?: Partial<Note>[];
   rejection?: { status: number; reason: string; revision?: number };
 };
 
@@ -66,6 +68,25 @@ function mergeTabs(entry: OutboxEntry & { kind: 'put' }, prior: Note, base?: Not
   return true;
 }
 
+// An ordinary edit is never a decision about a previous conflict. Preserve
+// unresolved alternatives in the journal even when the editor has not seen them.
+function preserveChoices(entry: OutboxEntry, prior?: OutboxEntry) {
+  if (entry.kind !== 'put' || prior?.kind !== 'put') return;
+  if (prior.rejection?.status === 410) entry.rejection = prior.rejection;
+  if (!prior.alternative) return;
+  const choices = [prior.alternative, ...(prior.remaining ?? [])];
+  if (entry.alternative) choices.push(entry.alternative);
+  const changed: Partial<Note> = {};
+  for (const key of fields) {
+    if (choices.some(choice => key in choice) && prior.note[key] !== entry.note[key]) {
+      Object.assign(changed, { [key]: prior.note[key] });
+    }
+  }
+  if (Object.keys(changed).length) choices.push(changed);
+  const distinct = new Map(choices.map(choice => [JSON.stringify(choice), choice]));
+  [entry.alternative, ...entry.remaining] = distinct.values();
+}
+
 // Read and replace atomically. An unseen branch must survive even if both tabs close offline.
 async function journal(id: string, entry: OutboxEntry, expected?: string, base?: Note) {
   let fork: (OutboxEntry & { kind: 'put' }) | undefined;
@@ -74,9 +95,16 @@ async function journal(id: string, entry: OutboxEntry, expected?: string, base?:
     request.onsuccess = () => {
       try {
         const prior = request.result as OutboxEntry | undefined;
+        if (entry.kind === 'put' && entry.note.synced == null) {
+          // Carry the creation identity across debounce, offline restart and other tabs.
+          entry.origin = prior?.kind === 'put' && prior.note.synced == null
+            ? prior.origin ?? prior.revision ?? entry.revision : entry.revision;
+        }
         if (prior?.kind === 'put' && prior.revision !== expected && prior.editor !== editor &&
             prior.revision !== entry.revision) {
-          if (entry.kind === 'put' && mergeTabs(entry, prior.note, base)) {
+          const merged = entry.kind === 'put' && mergeTabs(entry, prior.note, base);
+          preserveChoices(entry, prior);
+          if (merged) {
             db.put(entry, id);
             return;
           }
@@ -104,6 +132,7 @@ async function journal(id: string, entry: OutboxEntry, expected?: string, base?:
           } else commit(copy.note.id);
           return;
         }
+        preserveChoices(entry, prior);
         if (prior?.editor === editor) entry.fork = prior.fork;
         db.put(entry, id);
       } catch { db.transaction.abort(); }
@@ -310,19 +339,11 @@ function loadSettings() {
     if (validSettings(raw)) {
       const { color_names, templates, order } = raw;
       const value = { color_names, templates, order };
-      const base = (raw as Settings & { base?: Settings }).base;
-      return { value, pending: !!pending, base: pending ? (validSettings(base) ? base : undefined) : value };
+      const { base, revision } = raw as Settings & { base?: Settings; revision?: string };
+      return { value, revision, pending: !!pending, base: pending ? (validSettings(base) ? base : undefined) : value };
     }
   } catch { /* Never upload defaults on a read failure. */ }
   return { value: emptySettings(), pending: false, base: undefined, invalid: true };
-}
-
-function storeSettings(settings: Settings, pending: boolean, base?: Settings) {
-  try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, pending, base: pending ? base : undefined }));
-    localStorage.removeItem(SETTINGS_PENDING_KEY);
-    return true;
-  } catch { return false; }
 }
 
 function settingsPending() {
@@ -351,6 +372,17 @@ class NoteStore {
   invalidSettings = $state(!!this.cachedSettings.invalid);
   settingsError = $state(false);
   private settingsRevision = 0;
+  private storedRevision = this.cachedSettings.revision;
+
+  private storeSettings(settings: Settings, pending: boolean, base?: Settings) {
+    try {
+      const revision = uid();
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...settings, revision, pending, base: pending ? base : undefined }));
+      this.storedRevision = revision;
+      localStorage.removeItem(SETTINGS_PENDING_KEY);
+      return true;
+    } catch { return false; }
+  }
   private sendingSettings = false;
   private epoch = 0;
   private transfers = new AbortController();
@@ -378,7 +410,7 @@ class NoteStore {
         await this.writes;
         if (this.unsaved.size) return;
         await saveNotes(Object.values(this.notes).map(snapshot));
-        if (!storeSettings(this.settings, this.settingsDirty, this.settingsBase)) return;
+        if (!this.storeSettings(this.settings, this.settingsDirty, this.settingsBase)) return;
         this.storageError = false;
       } catch { return; }
     }
@@ -728,7 +760,7 @@ class NoteStore {
     this.settingsBase = emptySettings();
     this.invalidSettings = false;
     this.settingsConflict = undefined;
-    storeSettings(this.settings, false);
+    this.storeSettings(this.settings, false);
     this.settingsDirty = false;
     this.outboxIds.clear();
     this.pending = 0;
@@ -799,13 +831,46 @@ class NoteStore {
     this.rejected[id] = t('Alterações incompatíveis em dois separadores. Escolhe os valores a manter.');
   }
 
-  resolveTab(id: string, other: boolean) {
-    const alternative = this.tabConflicts[id];
-    if (!alternative || !this.notes[id]) return;
-    delete this.tabConflicts[id];
-    delete this.rejected[id];
-    this.update(id, other ? alternative : {});
+  async resolveTab(id: string, other: boolean) {
+    const expected = this.heads.get(id);
+    if (!expected || !this.tabConflicts[id] || !this.notes[id]) return;
+    const epoch = this.epoch;
     this.persistNow();
+    await this.writes;
+    let resolved: Note | undefined;
+    try {
+      await withCacheLock(async () => {
+        if (epoch !== this.epoch || !activeAccount() || this.dirty.has(id) || this.unsaved.has(id)) return;
+        let latest: OutboxEntry | undefined;
+        await outboxDb('readwrite', db => {
+          const request = db.get(id);
+          request.onsuccess = () => {
+            try {
+              latest = request.result;
+              if (latest?.kind !== 'put' || !latest.alternative || latest.revision !== expected) return;
+              if (other) Object.assign(latest.note, latest.alternative);
+              latest.note.updated_at = Math.max(now(), latest.note.updated_at + 1);
+              latest.alternative = latest.remaining?.shift();
+              latest.revision = uid();
+              latest.editor = editor;
+              db.put(latest, id);
+            } catch { db.transaction.abort(); }
+          };
+          return promisifyRequest(db.transaction);
+        });
+        if (epoch !== this.epoch || latest?.kind !== 'put' || this.dirty.has(id) || this.unsaved.has(id)) return;
+        this.heads.set(id, latest.revision);
+        this.notes[id] = latest.note;
+        resolved = snapshot(latest.note);
+        if (latest.alternative) this.showTabConflict(id, latest.alternative);
+        else {
+          delete this.tabConflicts[id];
+          delete this.rejected[id];
+        }
+      });
+      if (resolved) await saveNotes([resolved]);
+      if (epoch === this.epoch) await this.sync();
+    } catch { this.storageError = true; }
   }
 
   resolveMetadata(id: string, local: boolean) {
@@ -855,7 +920,9 @@ class NoteStore {
     const id = entry.kind === 'put' ? entry.note.id : entry.id;
     entry.revision = uid();
     entry.editor = editor;
-    if (entry.kind === 'put' && this.tabConflicts[id]) entry.alternative = $state.snapshot(this.tabConflicts[id]);
+    if (entry.kind === 'put' && this.removedRemotely[id]) {
+      entry.rejection = { status: 410, reason: this.rejected[id] };
+    }
     this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
     this.outboxIds.add(id);
     this.pending = this.outboxIds.size;
@@ -874,6 +941,10 @@ class NoteStore {
         const fork = await journal(id, entry, this.heads.get(id), this.bases.get(id));
         if (epoch !== this.epoch) return;
         this.heads.set(id, entry.revision);
+        if (entry.rejection?.status === 410) {
+          this.removedRemotely[id] = true;
+          this.rejected[id] = entry.rejection.reason;
+        }
         if (entry.alternative) this.showTabConflict(id, entry.alternative);
         if (before && entry.kind === 'put' && this.notes[id]) {
           const local = this.notes[id];
@@ -922,8 +993,14 @@ class NoteStore {
     this.settings = settings;
     this.settingsRevision++;
     this.settingsDirty = true;
-    if (!storeSettings(settings, true, this.settingsBase)) this.storageError = true;
-    this.syncSettings();
+    const epoch = this.epoch;
+    const revision = this.settingsRevision;
+    // Serialize local persistence and the final compare-and-write, never a network request.
+    this.writes = this.writes.then(() => withCacheLock(async () => {
+      if (epoch !== this.epoch || revision !== this.settingsRevision || !activeAccount()) return;
+      if (!this.storeSettings(settings, true, this.settingsBase)) this.storageError = true;
+    })).catch(() => { this.storageError = true; });
+    void this.syncSettings();
   }
 
   /** Sends local settings changes, or fetches the server's when there are none. */
@@ -941,11 +1018,12 @@ class NoteStore {
       this.settingsError = false;
       this.settingsRevision++;
       this.settings = remote;
-      if (!storeSettings(remote, false)) this.storageError = true;
+      if (!this.storeSettings(remote, false)) this.storageError = true;
     }
   }
 
   private async syncSettings() {
+    await this.writes;
     if (this.auth !== 'yes') return;
     if (this.settingsConflict || this.sendingSettings || (settingsPending() && !this.settingsDirty)) return;
     const epoch = this.epoch;
@@ -953,9 +1031,13 @@ class NoteStore {
     this.sendingSettings = true;
     try {
       const pending = this.settingsDirty;
+      const shared = loadSettings().revision;
+      // A stale tab must not send its old settings on behalf of another writer.
+      if (pending && shared !== this.storedRevision) return;
       if (pending && !this.settingsBase) {
         const remote = await api<Settings>('/api/settings', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
-        if (epoch === this.epoch && revision === this.settingsRevision && validSettings(remote)) {
+        if (epoch === this.epoch && revision === this.settingsRevision && validSettings(remote) &&
+            shared === loadSettings().revision) {
           this.settingsConflict = remote;
           this.settingsError = true;
         }
@@ -967,19 +1049,23 @@ class NoteStore {
         ...(pending && { method: 'PUT', body: JSON.stringify(sent) }),
       });
       if (!validSettings(result)) throw new Error('Invalid settings');
-      if (pending && epoch === this.epoch && revision !== this.settingsRevision) {
-        this.settingsBase = sent && { color_names: sent.color_names, order: sent.order, templates: sent.templates };
-        if (!storeSettings(this.settings, true, this.settingsBase)) this.storageError = true;
-        return;
-      }
-      if (epoch !== this.epoch || revision !== this.settingsRevision) return;
-      if (pending) this.stamp('lastUpload');
-      this.settingsError = false;
-      this.settingsDirty = false;
-      this.invalidSettings = false;
-      this.settingsBase = result;
-      this.settings = result;
-      if (!storeSettings(result, false)) this.storageError = true;
+      await withCacheLock(async () => {
+        if (epoch !== this.epoch || !activeAccount()) return;
+        if (pending && revision !== this.settingsRevision) {
+          this.settingsBase = sent && { color_names: sent.color_names, order: sent.order, templates: sent.templates };
+          if (loadSettings().revision === this.storedRevision &&
+              !this.storeSettings(this.settings, true, this.settingsBase)) this.storageError = true;
+          return;
+        }
+        if (revision !== this.settingsRevision || shared !== loadSettings().revision) return;
+        if (pending) this.stamp('lastUpload');
+        this.settingsError = false;
+        this.settingsDirty = false;
+        this.invalidSettings = false;
+        this.settingsBase = result;
+        this.settings = result;
+        if (!this.storeSettings(result, false)) this.storageError = true;
+      });
     } catch (err) {
       if (epoch === this.epoch) {
         this.stamp('lastFailure');
@@ -996,12 +1082,15 @@ class NoteStore {
   }
 
   private applySettings(settings: Settings) {
-    if (this.settingsDirty || settingsPending()) return;
-    this.settingsRevision++;
-    this.settingsBase = settings;
-    this.invalidSettings = false;
-    this.settings = settings;
-    if (!storeSettings(settings, false)) this.storageError = true;
+    const epoch = this.epoch;
+    void withCacheLock(async () => {
+      if (epoch !== this.epoch || !activeAccount() || this.settingsDirty || settingsPending()) return;
+      this.settingsRevision++;
+      this.settingsBase = settings;
+      this.invalidSettings = false;
+      this.settings = settings;
+      if (!this.storeSettings(settings, false)) this.storageError = true;
+    }).catch(() => { this.storageError = true; });
   }
 
   /** Pushes the outbox to the server, in order. Safe to call any time. */
@@ -1044,6 +1133,10 @@ class NoteStore {
             continue;
           }
           delete this.tabConflicts[id];
+          if (entry.rejection?.status === 410) {
+            this.removedRemotely[id] = true;
+            this.rejected[id] = entry.rejection.reason;
+          }
           if (entry.rejection && !this.refreshing) continue;
           let keep = false;
           try {
@@ -1061,7 +1154,7 @@ class NoteStore {
               const send = (refs: boolean) => api<{ note: Note; applied: boolean; conflict?: Note; uploadedBlobs?: string[] }>(
                 `/api/notes/${encodeURIComponent(id)}`,
                 { method: 'PUT', headers: { ...compactHeaders, 'X-Client-Id': entry.editor ?? clientId }, body: JSON.stringify({
-                  ...(refs ? compactNote(entry.note) : entry.note), synced, operation: entry.revision, choice: entry.choice,
+                  ...(refs ? compactNote(entry.note) : entry.note), synced, operation: entry.revision, origin: entry.origin, choice: entry.choice,
                 }) },
               );
               const res = await send(this.attachmentRefs).catch(err => {
@@ -1294,6 +1387,7 @@ class NoteStore {
       this.backgroundOnly = true;
       if (!cached) return 'logout';
       const cachedSettings = loadSettings();
+      this.storedRevision = cachedSettings.revision;
       this.settings = cachedSettings.value;
       this.settingsBase = cachedSettings.base;
       this.settingsDirty = cachedSettings.pending;
@@ -1444,6 +1538,21 @@ class NoteStore {
     }
   }
 
+  async copyVersion(id: string, version: NoteVersion) {
+    if (!this.notes[id] || version.note_id !== id) return false;
+    const epoch = this.epoch;
+    const time = now();
+    const copy: Note = { ...snapshot(version.note), id: uid(), synced: undefined,
+      pinned: false, deleted_at: null, archived: false, reminder_at: null,
+      created_at: time, updated_at: time };
+    await resolveFiles(copy, false, undefined, this.transfers.signal);
+    if (epoch !== this.epoch || !activeAccount()) return false;
+    this.put(copy, false);
+    this.persistNow();
+    await this.writes;
+    return epoch === this.epoch && !this.storageError && !this.unsaved.has(copy.id);
+  }
+
   async restoreCachedVersion(id: string, version: NoteVersion) {
     const current = this.notes[id];
     if (!current || version.note_id !== id) throw new Error('Missing note');
@@ -1456,12 +1565,22 @@ class NoteStore {
     return true;
   }
 
-  async restoreVersion(id: string, versionId: number): Promise<void> {
+  async restoreVersion(id: string, versionId: number): Promise<boolean> {
+    const epoch = this.epoch;
     await this.sync();
+    const blocked = async () => {
+      const queued = await get<OutboxEntry>(id, outboxDb);
+      return !!queued || this.hasPending(id) || this.unsaved.has(id) || this.storageError ||
+        epoch !== this.epoch || !this.notes[id] || !activeAccount();
+    };
+    if (await blocked()) return false;
+    const revision = this.notes[id].synced;
     const res = await api<{ note: Note }>(`/api/notes/${encodeURIComponent(id)}/versions/${versionId}/restore`, {
-      method: 'POST',
+      method: 'POST', headers: { 'X-Note-Revision': String(revision) },
     });
-    this.applyRemote(res.note, true);
+    if (await blocked() || (this.notes[id].synced ?? 0) > res.note.updated_at) return false;
+    await this.applyRemote(res.note, true);
+    return !this.storageError;
   }
 
   // --- Server status and backups -------------------------------------------------

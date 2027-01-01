@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
-import type { SessionRecord, SessionStore } from './auth.ts';
+import { SESSION_MAX_AGE, type SessionRecord, type SessionStore } from './auth.ts';
 import type { PasskeyRecord, PasskeyStore } from './passkeys.ts';
 import { conflictTitle, repairTitle, type Note } from './notes.ts';
 
@@ -33,6 +33,7 @@ export interface UpsertOptions {
   /** The server `updated_at` the client based its edit on, if known. */
   base?: number;
   operation?: string;
+  origin?: string;
   choice?: { revision: number; local: boolean };
   /** Which device made the edit. */
   client?: string;
@@ -48,6 +49,7 @@ export interface UpsertResult {
   metadataConflict?: boolean;
 }
 
+const REMINDER_GRACE = 24 * 60 * 60 * 1000;
 /** Snapshot the previous content at most this often while a note is being edited. */
 const VERSION_INTERVAL = 10 * 60 * 1000;
 const MAX_VERSIONS = 50;
@@ -116,6 +118,8 @@ export class Store implements SessionStore, PasskeyStore {
       );
       CREATE TABLE IF NOT EXISTS note_bases (
         id TEXT, revision INTEGER, state TEXT NOT NULL, PRIMARY KEY(id,revision));
+      CREATE TABLE IF NOT EXISTS note_origins (
+        id TEXT PRIMARY KEY, origin TEXT NOT NULL, revision INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS write_receipts (
         id TEXT, client TEXT, operation TEXT, conflict INTEGER DEFAULT 0, PRIMARY KEY(id,client,operation));
       CREATE TABLE IF NOT EXISTS push_jobs (
@@ -323,17 +327,26 @@ export class Store implements SessionStore, PasskeyStore {
         const receipt = this.db.prepare('INSERT OR IGNORE INTO write_receipts(id,client,operation) VALUES (?,?,?)')
           .run(note.id, client, options.operation);
         if (!receipt.changes && existing) return { note: existing, applied: false };
-        // Keep conflict receipts until permanent deletion. Bound ordinary autosaves.
-        this.db.prepare(`DELETE FROM write_receipts WHERE id=? AND conflict=0 AND rowid <= (
-          SELECT rowid FROM write_receipts WHERE id=? AND conflict=0 ORDER BY rowid DESC LIMIT 1 OFFSET 128
-        )`).run(note.id, note.id);
+        // A disconnected device may retry any accepted edit. Keep its receipt
+        // (never the note contents) until permanent deletion, just like conflicts.
       }
       if (!existing) {
         this.db.prepare('DELETE FROM removed_notes WHERE id = ?').run(note.id);
         this.write(note, client);
+        if (options.origin) {
+          this.db.prepare('INSERT OR REPLACE INTO note_origins VALUES (?,?,?)')
+            .run(note.id, options.origin, note.updated_at);
+        }
         return { note, applied: true };
       }
 
+      // A second edit may be staged before the creation reply. Only the matching
+      // creation token proves which revision it descends from. Zero means unknown.
+      if (options.operation && options.base === undefined) {
+        const created = this.db.prepare('SELECT revision FROM note_origins WHERE id=? AND origin=?')
+          .get(note.id, options.origin ?? null);
+        options = { ...options, base: created ? Number(created.revision) : 0 };
+      }
       const incoming = { ...note, created_at: Math.min(existing.created_at, note.created_at) };
       const before = revisionState(existing);
       let independent = false;
@@ -370,7 +383,7 @@ export class Store implements SessionStore, PasskeyStore {
       const concurrent = !independent &&
         options.base !== undefined &&
         existing.updated_at > options.base &&
-        this.lastClient(note.id) !== client &&
+        (options.base === 0 || this.lastClient(note.id) !== client) &&
         !sameContent(existing, incoming);
 
       const applied = incoming.updated_at >= existing.updated_at;
@@ -434,6 +447,7 @@ export class Store implements SessionStore, PasskeyStore {
     return this.transaction(() => {
       this.db.prepare('INSERT OR IGNORE INTO removed_notes(id) VALUES (?)').run(id);
       this.db.prepare('DELETE FROM note_bases WHERE id=?').run(id);
+      this.db.prepare('DELETE FROM note_origins WHERE id=?').run(id);
       this.db.prepare('DELETE FROM write_receipts WHERE id=?').run(id);
       this.db.prepare('DELETE FROM push_jobs WHERE id=?').run(id);
       this.db.prepare('DELETE FROM note_versions WHERE note_id = ?').run(id);
@@ -455,12 +469,13 @@ export class Store implements SessionStore, PasskeyStore {
 
   /** Notes whose reminder is due and was not sent yet (not in the trash). */
   dueReminders(now: number): Note[] {
+    this.expireSessions(now);
     const rows = this.db
       .prepare(
-        `SELECT * FROM notes WHERE reminder_at IS NOT NULL AND reminder_at <= ? AND deleted_at IS NULL
+        `SELECT * FROM notes WHERE reminder_at BETWEEN ? AND ? AND deleted_at IS NULL
            AND (reminded_at IS NULL OR reminded_at <> reminder_at)`,
       )
-      .all(now) as unknown as NoteRow[];
+      .all(now - REMINDER_GRACE, now) as unknown as NoteRow[];
     return rows.map(fromRow);
   }
 
@@ -477,7 +492,8 @@ export class Store implements SessionStore, PasskeyStore {
   }
 
   duePush(now: number) {
-    this.db.prepare('DELETE FROM push_jobs WHERE attempt > 0 AND at <= ?').run(now - 86400000);
+    this.expireSessions(now);
+    this.db.prepare('DELETE FROM push_jobs WHERE at < ?').run(now - REMINDER_GRACE);
     return this.db.prepare(`SELECT j.*, s.p256dh, s.auth FROM push_jobs j
       JOIN push_subscriptions s USING(endpoint) WHERE j.next_at <= ?`).all(now) as unknown as
       { id: string; at: number; endpoint: string; attempt: number; p256dh: string; auth: string }[];
@@ -494,7 +510,13 @@ export class Store implements SessionStore, PasskeyStore {
     this.db.prepare('DELETE FROM push_jobs WHERE id=? AND at=? AND endpoint=?').run(id, at, endpoint);
   }
 
-  subscriptions(): StoredSubscription[] {
+  private expireSessions(now: number) {
+    // Deleting the session also revokes its endpoints and outstanding retries.
+    this.db.prepare('DELETE FROM sessions WHERE last_seen < ?').run(now - SESSION_MAX_AGE * 1000);
+  }
+
+  subscriptions(now = Date.now()): StoredSubscription[] {
+    this.expireSessions(now);
     const rows = this.db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions').all() as unknown as {
       endpoint: string;
       p256dh: string;

@@ -5,6 +5,19 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
 ## [Unreleased]
 
+## [1.7.4] - 2027-01-01
+
+### Corrigido
+
+- Uma edição feita antes da confirmação da criação da nota deixa de substituir em silêncio alterações de outro dispositivo.
+- Os conflitos entre separadores preservam as alternativas pendentes, mesmo quando um terceiro separador edita a nota.
+- Uma resposta tardia de sincronização das definições já não apaga alterações pendentes de outro separador.
+- As sessões expiradas deixam de receber notificações, incluindo novas tentativas de envio.
+- O restauro do histórico verifica se há edições pendentes e se a revisão ainda é atual. É possível guardar a versão como nova nota.
+- Ao editar offline uma nota eliminada definitivamente no servidor, o aviso mantém-se e os alarmes Android não são reativados.
+- O servidor reconhece operações repetidas mesmo após mais de 128 escritas. Guarda os identificadores das operações, sem o texto, até à eliminação definitiva da nota, o que aumenta o espaço usado na base de dados.
+- O servidor deixa de enviar lembretes com mais de 24 horas de atraso. Estes continuam visíveis na secção «Em atraso».
+
 ## [1.7.3] - 2027-01-01
 
 ### Corrigido

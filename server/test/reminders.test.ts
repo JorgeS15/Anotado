@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createECDH } from 'node:crypto';
 import { createApp } from '../src/app.ts';
+import { Sessions, SESSION_MAX_AGE } from '../src/auth.ts';
 import { Store } from '../src/db.ts';
 import { reminderPayload, sendDueReminders } from '../src/reminders.ts';
 import { generateVapidKeys } from '../src/webpush.ts';
@@ -143,5 +144,52 @@ test('logout removes only the revoked session’s push endpoint and retry jobs',
   store.deleteSessionsExcept(null);
   assert.equal(store.duePush(2000).length, 0);
   assert.equal(store.subscriptions().length, 0);
+  store.close();
+});
+
+test('inactive sessions expire without a cookie check, including outstanding retries', async () => {
+  const store = new Store(':memory:');
+  const now = Date.now();
+  const sessions = new Sessions('secret', 'pw', store);
+  const start = now - SESSION_MAX_AGE * 1000;
+  for (const [name, time] of [['expired', start - 1], ['edge', start], ['active', now]] as const) {
+    sessions.create(name, time);
+    const id = store.listSessions().find(s => s.user_agent === name)!.id;
+    store.addSubscription(subscription('https://push.example/' + name), id, time);
+  }
+  const calls: string[] = [];
+  const fetcher = (async (url: string) => {
+    calls.push(url);
+    return new Response(null, { status: 503 });
+  }) as unknown as typeof fetch;
+  const push = { keys: generateVapidKeys(), subject: 'mailto:a@b.c', fetcher };
+  store.upsert(makeNote({ reminder_at: now }));
+  await sendDueReminders(store, push, () => {}, now);
+  assert.deepEqual(calls.sort(), ['https://push.example/active', 'https://push.example/edge']);
+  calls.length = 0;
+  await sendDueReminders(store, push, () => {}, now + 60000);
+  assert.deepEqual(calls, ['https://push.example/active']);
+  assert.equal(store.subscriptions(now + 60000).length, 1);
+  assert.equal(store.subscriptions(now + SESSION_MAX_AGE * 1000 + 1).length, 0);
+  store.close();
+});
+
+test('the first alert and retries share the Android 24-hour window', async () => {
+  const store = new Store(':memory:');
+  const now = 86400000 * 10;
+  store.addSubscription(subscription('https://push.example/device'));
+  store.upsert(makeNote({ id: 'old', reminder_at: now - 86400001 }));
+  store.upsert(makeNote({ id: 'edge', reminder_at: now - 86400000 }));
+  const shown: string[] = [];
+  let calls = 0;
+  const fetcher = (async () => {
+    calls++;
+    return new Response(null, { status: 503 });
+  }) as unknown as typeof fetch;
+  const push = { keys: generateVapidKeys(), subject: 'mailto:a@b.c', fetcher };
+  for (const t of [now, now + 60000]) await sendDueReminders(store, push, n => shown.push(n.id), t);
+  assert.deepEqual(shown, ['edge']);
+  assert.equal(calls, 1);
+  assert.equal(store.get('old')?.reminder_at, now - 86400001);
   store.close();
 });

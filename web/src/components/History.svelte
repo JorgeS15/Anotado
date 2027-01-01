@@ -17,6 +17,20 @@
   let error = $state('');
   let open = $state<number | null>(null);
   let busy = $state(false);
+  let blocked = $state<NoteVersion>();
+
+  async function copy() {
+    if (!blocked || busy) return;
+    busy = true;
+    try {
+      if (await store.copyVersion(id, blocked)) {
+        blocked = undefined;
+        error = t('Versão guardada como nova nota.');
+      } else error = t('Não foi possível guardar a cópia.');
+    } catch {
+      error = t('Não foi possível guardar a cópia.');
+    } finally { busy = false; }
+  }
 
 
   let cached = $state(false);
@@ -49,7 +63,12 @@
           busy = false;
           return;
         }
-      } else await store.restoreVersion(id, version.id);
+      } else if (!await store.restoreVersion(id, version.id)) {
+        blocked = version;
+        error = t('Sincroniza as alterações desta nota antes de restaurar uma versão.');
+        busy = false;
+        return;
+      }
       onrestored();
     } catch {
       error = t('Não foi possível restaurar (sem ligação?).');
@@ -62,6 +81,9 @@
   <div class="list">
     {#if error}
       <p class="info">{error}</p>
+      {#if blocked}
+        <button class="btn" disabled={busy} onclick={copy}>{t('Guardar esta versão como nova nota')}</button>
+      {/if}
     {:else if versions === null}
       <p class="info">{t('A carregar…')}</p>
     {:else if !versions.length}
