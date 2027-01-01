@@ -173,6 +173,16 @@ export class Store implements SessionStore, PasskeyStore {
       );
     `);
     this.transaction(() => {
+      // Old endpoints have no owner. Authenticated browsers refresh their subscription on startup.
+      if (!this.db.prepare("PRAGMA table_info(push_subscriptions)").all().some(c => c.name === 'session_id')) {
+        this.db.exec(`ALTER TABLE push_subscriptions ADD COLUMN session_id TEXT;
+          DELETE FROM push_jobs;
+          DELETE FROM push_subscriptions;`);
+      }
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS revoke_push AFTER DELETE ON sessions BEGIN
+        DELETE FROM push_jobs WHERE endpoint IN (SELECT endpoint FROM push_subscriptions WHERE session_id=OLD.id);
+        DELETE FROM push_subscriptions WHERE session_id=OLD.id;
+      END;`);
       if (!this.getMeta('attachment-schema')) {
         // Keep migration bounded by one note, without creating history or changing timestamps.
         for (const table of ['notes', 'note_versions']) {
@@ -336,7 +346,7 @@ export class Store implements SessionStore, PasskeyStore {
           if (value === before[key]) continue;
           if (base && value === base[key]) Object.assign(incoming, { [key]: before[key] });
           else if (!base || before[key] !== base[key]) {
-            if (key === 'deleted_at' || key === 'reminder_at') {
+            if (!base || key === 'deleted_at' || key === 'reminder_at') {
               if (options.choice?.revision === existing.updated_at) {
                 if (!options.choice.local) Object.assign(incoming, { [key]: before[key] });
                 continue;
@@ -345,7 +355,7 @@ export class Store implements SessionStore, PasskeyStore {
                 .run(note.id, client, options.operation ?? null);
               return { note: existing, applied: false, metadataConflict: true };
             }
-            if (!base || incoming.updated_at < existing.updated_at) Object.assign(incoming, { [key]: before[key] });
+            if (incoming.updated_at < existing.updated_at) Object.assign(incoming, { [key]: before[key] });
           }
         }
         // Only one side touched the body: keep it independently of clock order.
@@ -371,6 +381,7 @@ export class Store implements SessionStore, PasskeyStore {
           ...loser,
           id: randomUUID(),
           title: conflictTitle(loser.title),
+          reminder_at: null,
           pinned: false,
           archived: false,
           deleted_at: null,
@@ -383,7 +394,15 @@ export class Store implements SessionStore, PasskeyStore {
             .run(note.id, client, options.operation);
         }
       }
-      if (!applied) return { note: existing, applied: false, conflict };
+      if (!applied) {
+        // A losing body can still carry independent metadata changes.
+        if (options.base === undefined || options.base >= existing.updated_at ||
+            metadataKeys.every(k => (incoming[k] ?? null) === before[k])) {
+          return { note: existing, applied: false, conflict };
+        }
+        const { type, title, content, items, details, updated_at } = existing;
+        Object.assign(incoming, { type, title, content, items, details, updated_at });
+      }
 
       // Restoring and trashing in the same millisecond must invalidate a pending delete.
       if (incoming.updated_at === existing.updated_at && (incoming.deleted_at !== existing.deleted_at ||
@@ -401,7 +420,8 @@ export class Store implements SessionStore, PasskeyStore {
         )`).run(note.id, note.id);
         this.db.prepare('DELETE FROM push_jobs WHERE id=?').run(note.id);
       }
-      this.write(incoming, client);
+      // A metadata-only merge does not make this client the author of the remote body.
+      this.write(incoming, sameContent(existing, incoming) ? this.lastClient(note.id) : client);
       return { note: incoming, applied: true, conflict };
     });
   }
@@ -483,13 +503,14 @@ export class Store implements SessionStore, PasskeyStore {
     return rows.map((r) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }));
   }
 
-  addSubscription(sub: StoredSubscription, now = Date.now()) {
+  addSubscription(sub: StoredSubscription, sessionId: string | null = null, now = Date.now()) {
     this.db
       .prepare(
-        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at) VALUES (?, ?, ?, ?)
-         ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth`,
+        `INSERT INTO push_subscriptions (endpoint, p256dh, auth, created_at, session_id) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth,
+           session_id = excluded.session_id`,
       )
-      .run(sub.endpoint, sub.keys.p256dh, sub.keys.auth, now);
+      .run(sub.endpoint, sub.keys.p256dh, sub.keys.auth, now, sessionId);
   }
 
   removeSubscription(endpoint: string) {

@@ -102,7 +102,7 @@
     }
     if (!previousAgenda) device('login');
     if (store.storageError) return;
-    const schedule = reminderAgenda(store.notes);
+    const schedule = reminderAgenda(store.notes, store.removedRemotely);
     if (schedule !== previousAgenda) {
       previousAgenda = schedule;
       device(schedule);
@@ -532,10 +532,7 @@
   }
 
   function logout() {
-    store.persistNow();
-    if ((store.pending || store.settingsDirty || store.storageError) && !confirm(t('Há alterações por sincronizar que se vão perder. Terminar sessão mesmo assim?')))
-      return;
-    store.logout();
+    void store.logout();
   }
 </script>
 

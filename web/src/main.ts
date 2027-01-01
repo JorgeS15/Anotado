@@ -29,7 +29,7 @@ if (embedded) {
     try {
       const status = await store.backgroundPull(workerPage);
       if (status === 'logout' || status === 'retry') device(prefix + status);
-      else device(prefix + (status === 'ok' ? '' : status + ':') + reminderAgenda(store.notes));
+      else device(prefix + (status === 'ok' ? '' : status + ':') + reminderAgenda(store.notes, store.removedRemotely));
     } catch {
       device(prefix + 'retry');
     }

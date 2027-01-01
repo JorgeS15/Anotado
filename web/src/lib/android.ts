@@ -17,9 +17,9 @@ export function device(value: string) {
   if (embedded) window.AnotadoDevice?.postMessage(value);
 }
 
-export function reminderAgenda(notes: Record<string, Note>) {
+export function reminderAgenda(notes: Record<string, Note>, removed: Record<string, boolean>) {
   return JSON.stringify(Object.values(notes)
-    .filter((n) => n.deleted_at == null && n.reminder_at != null)
+    .filter((n) => !removed[n.id] && n.deleted_at == null && n.reminder_at != null)
     .map((n) => ({ id: n.id, at: n.reminder_at, title: n.title.trim().slice(0, 100) })));
 }
 

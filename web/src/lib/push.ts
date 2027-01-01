@@ -67,6 +67,7 @@ export async function disablePush(): Promise<PushState> {
   const sub = await reg?.pushManager.getSubscription();
   if (sub) {
     await sub.unsubscribe();
+    // Revoking the session also removes this endpoint and its queued retries.
     void post('/api/push/unsubscribe', { endpoint: sub.endpoint }).catch(() => {});
   }
   return 'off';

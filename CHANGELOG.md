@@ -5,6 +5,23 @@ e as versões seguem [Semantic Versioning](https://semver.org/lang/pt-PT/).
 
 ## [Unreleased]
 
+## [1.7.3] - 2027-01-01
+
+### Corrigido
+
+- Uma resposta atrasada já não avança a revisão de uma edição que ainda não recebeu o texto ou lembrete de outro dispositivo.
+- Terminar sessão verifica as alterações por enviar de todos os separadores da conta.
+- As subscrições Web Push e as entregas pendentes são removidas ao revogar a respetiva sessão.
+- Os separadores combinam alterações independentes, incluindo texto e lembretes, e permitem escolher entre valores incompatíveis.
+- As cópias de conflito deixam de gerar um segundo lembrete e a nota principal mantém as alterações independentes.
+- Quando a revisão de origem já não está disponível, a sincronização pede uma decisão antes de descartar alterações às propriedades da nota.
+- A agenda Android exclui notas eliminadas definitivamente no servidor, mantendo a edição local disponível para recuperação.
+- A sincronização reutiliza os anexos confirmados e partilha transferências simultâneas do mesmo ficheiro.
+
+### Atualização
+
+- As subscrições Web Push antigas não identificavam a sessão. Após atualizar o servidor, abre a aplicação Web em cada navegador com notificações ativas para voltar a associá-las automaticamente. Os lembretes nativos Android não precisam deste passo.
+
 ## [1.7.2] - 2027-01-01
 
 ### Corrigido

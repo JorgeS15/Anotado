@@ -116,3 +116,32 @@ test('retry only transient deliveries and cancel retries on edit or expiry', asy
     store.close();
   }
 });
+
+test('logout removes only the revoked session’s push endpoint and retry jobs', async () => {
+  const store = new Store(':memory:');
+  const { app } = createApp({ store, password: 'pw', secret: 's' });
+  async function device(name: string) {
+    const login = await app.request('/api/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'pw' }),
+    });
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
+    const sub = await app.request('/api/push/subscribe', {
+      method: 'POST', headers: { cookie, 'content-type': 'application/json' },
+      body: JSON.stringify(subscription('https://push.example/' + name)),
+    });
+    assert.equal(sub.status, 200);
+    return cookie;
+  }
+  const cookie = await device('first');
+  await device('second');
+  store.upsert(makeNote({ reminder_at: 1000 }));
+  store.queueReminder('n1', 1000, 2000, true);
+  assert.equal(store.duePush(2000).length, 2);
+  await app.request('/api/logout', { method: 'POST', headers: { cookie } });
+  assert.deepEqual(store.subscriptions().map(s => s.endpoint), ['https://push.example/second']);
+  assert.deepEqual(store.duePush(2000).map(s => s.endpoint), ['https://push.example/second']);
+  store.deleteSessionsExcept(null);
+  assert.equal(store.duePush(2000).length, 0);
+  assert.equal(store.subscriptions().length, 0);
+  store.close();
+});
