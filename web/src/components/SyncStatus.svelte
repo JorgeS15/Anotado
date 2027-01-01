@@ -30,7 +30,10 @@
     {/if}
     {#each Object.entries(store.rejected) as [id, reason] (id)}
       <p class="error">{store.notes[id]?.title || t('nota')} — {reason}</p>
-      {#if store.removedRemotely[id]}
+      {#if store.metadataConflicts[id] != null}
+        <button class="btn" onclick={() => store.resolveMetadata(id, false)}>{t('Usar os valores do servidor')}</button>
+        <button class="btn" onclick={() => store.resolveMetadata(id, true)}>{t('Usar os valores deste dispositivo')}</button>
+      {:else if store.removedRemotely[id]}
         <button class="btn" onclick={() => store.recoverCopy(id)}>{t('Guardar uma cópia')}</button>
       {/if}
     {/each}

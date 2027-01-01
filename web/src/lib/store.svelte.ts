@@ -1,4 +1,5 @@
 import { account, apiUrl, scoped as localStorage, suffix, switchAccount } from './account';
+import { emptyDetails } from './details';
 import { disablePush } from './push';
 import { t, tn } from './i18n';
 import { PasskeyCancelled, loginWithPasskey } from './passkeys';
@@ -19,8 +20,61 @@ import { COLOR_LABELS, type Color, type ColorNotePreview, type Note, type NoteVe
 
 type OutboxEntry = ({ kind: 'put'; note: Note } | { kind: 'delete'; id: string; base?: number }) & {
   revision?: string;
-  rejection?: { status: number; reason: string };
+  editor?: string;
+  fork?: { id: string; source?: string; revision: string };
+  choice?: Choice;
+  rejection?: { status: number; reason: string; revision?: number };
 };
+
+type Choice = { revision: number; local: boolean };
+const editor = uid();
+
+function activeAccount() {
+  return !localStorage.getItem(SIGNED_OUT) && (window.localStorage.getItem('anotado:account') || 'admin') === account;
+}
+
+// Read and replace atomically. An unseen branch must survive even if both tabs close offline.
+async function journal(id: string, entry: OutboxEntry, expected?: string) {
+  let fork: (OutboxEntry & { kind: 'put' }) | undefined;
+  await outboxDb('readwrite', db => {
+    const request = db.get(id);
+    request.onsuccess = () => {
+      try {
+        const prior = request.result as OutboxEntry | undefined;
+        if (prior?.kind === 'put' && prior.revision !== expected && prior.editor !== editor &&
+            prior.revision !== entry.revision) {
+          const time = now();
+          const title = (prior.note.title || 'Nota').slice(0, 989).replace(/[\uD800-\uDBFF]$/, '') + ' (conflito)';
+          fork = { kind: 'put', editor, revision: uid(), note: { ...prior.note, id: uid(), title,
+            synced: undefined, pinned: false, archived: false, deleted_at: null, reminder_at: null,
+            created_at: time, updated_at: time } };
+          const copy = fork;
+          const commit = (key: string) => {
+            copy.note.id = key;
+            entry.fork = { id: key, source: prior.revision, revision: copy.revision! };
+            db.put(copy, key);
+            db.put(entry, id);
+          };
+          // Alternating edits can rotate the two pending versions in place.
+          // Never reuse a copy that was uploaded or edited independently.
+          const slot = prior.fork;
+          if (slot && expected && slot.source === expected && !navigator.onLine) {
+            const check = db.get(slot.id);
+            check.onsuccess = () => {
+              try { commit(check.result?.revision === slot.revision ? slot.id : copy.note.id); }
+              catch { db.transaction.abort(); }
+            };
+          } else commit(copy.note.id);
+          return;
+        }
+        if (prior?.editor === editor) entry.fork = prior.fork;
+        db.put(entry, id);
+      } catch { db.transaction.abort(); }
+    };
+    return promisifyRequest(db.transaction);
+  });
+  return fork;
+}
 
 // Compare and delete inside one transaction, including when a second tab edits the same note.
 function acknowledge(id: string, entry: OutboxEntry, rejection?: OutboxEntry['rejection']) {
@@ -42,7 +96,7 @@ function acknowledge(id: string, entry: OutboxEntry, rejection?: OutboxEntry['re
 
 export class HttpError extends Error {
   status: number;
-  payload?: { settings?: Settings; note?: Note };
+  payload?: { settings?: Settings; note?: Note; revision?: number };
   constructor(status: number, message?: string, payload?: HttpError['payload']) {
 
     super(message ?? `HTTP ${status}`);
@@ -62,17 +116,23 @@ function compactNote(note: Note) {
     file.blob ? { name: file.name, type: file.type, blob: file.blob } : file) } };
 }
 
-async function resolveFiles(note: Note, offline = false, uploaded?: Note) {
+async function resolveFiles(note: Note, offline = false, uploaded?: Note, signal?: AbortSignal) {
   for (const [index, file] of (note.details?.files ?? []).entries()) {
     if (file.data || !file.blob) continue;
     if (!/^[a-f0-9]{64}$/.test(file.blob)) throw new Error('Invalid attachment');
     let data = await get<string>(file.blob, filesDb);
     if (!data) {
       if (offline) return false;
-      data = uploaded?.details?.files[index]?.data ?? (await api<{data: string}>(
-        '/api/attachments/' + file.blob, { redirect: 'error', signal: AbortSignal.timeout(25000) })).data;
+      const timeout = AbortSignal.timeout(25000);
+      const transfer = signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout;
+      data = uploaded?.details?.files[index]?.blob === file.blob ? uploaded.details.files[index].data : (await api<{data: string}>(
+        '/api/attachments/' + file.blob, { redirect: 'error', signal: transfer })).data;
       if (!data) throw new Error('Missing attachment');
-      await set(file.blob, data, filesDb);
+      const key = file.blob;
+      await withCacheLock(async () => {
+        if (signal?.aborted || !activeAccount() || !hadAuth()) throw new Error('Session ended');
+        await set(key, data, filesDb);
+      });
     }
     file.data = data;
   }
@@ -97,6 +157,7 @@ async function withCacheLock(job: () => Promise<void>): Promise<void> {
 async function saveNotes(notes: Note[]) {
   if (!notes.length) return;
   await withCacheLock(async () => {
+    if (!activeAccount()) return;
     for (const note of notes) {
       for (const file of note.details?.files ?? []) {
         if (!file.blob) continue;
@@ -246,6 +307,9 @@ class NoteStore {
   private settingsRevision = 0;
   private sendingSettings = false;
   private epoch = 0;
+  private transfers = new AbortController();
+  private heads = new Map<string, string | undefined>();
+  metadataConflicts = $state<Record<string, number>>({});
   private latestPull = 0;
   private writes = Promise.resolve();
   private unsaved = new Map<string, OutboxEntry>();
@@ -336,9 +400,11 @@ class NoteStore {
     }
     // The outbox is the write-ahead journal. Replay interrupted cache writes on startup.
     for (const [id, entry] of outbox) {
+      this.heads.set(id, entry.revision);
       this.outboxIds.add(id);
       if (entry.rejection) {
         this.rejected[id] = entry.rejection.reason;
+        if (entry.rejection.revision != null) this.metadataConflicts[id] = entry.rejection.revision;
         if (entry.rejection.status === 410) this.removedRemotely[id] = true;
       }
       if (entry.kind === 'put') map[id] = entry.note;
@@ -576,6 +642,8 @@ class NoteStore {
     clearTimeout(this.saveTimer);
     this.dirty.clear();
     this.unsaved.clear();
+    this.heads.clear();
+    this.metadataConflicts = {};
     this.lastRefresh = 0;
     localStorage.removeItem('anotado:last-refresh');
     for (const key of ['lastUpload', 'lastFailure', 'delete-conflict', 'generation']) localStorage.removeItem('anotado:' + key);
@@ -598,7 +666,9 @@ class NoteStore {
     }
     const remote = this.revoke();
     await this.writes;
-    await Promise.all([clear(notesDb), clear(outboxDb), clear(filesDb), clear(historyDb)]).catch(() => { this.storageError = true; });
+    await withCacheLock(async () => {
+      await Promise.all([clear(notesDb), clear(outboxDb), clear(filesDb), clear(historyDb)]);
+    }).catch(() => { this.storageError = true; });
     await remote;
   }
 
@@ -613,7 +683,11 @@ class NoteStore {
   }
 
   private setAuth(authenticated: boolean) {
-    if (!authenticated) this.epoch++;
+    if (!authenticated) {
+      this.epoch++;
+      this.transfers.abort();
+      this.transfers = new AbortController();
+    }
     rememberAuth(authenticated);
     this.auth = authenticated ? 'yes' : 'no';
     if (authenticated) {
@@ -646,6 +720,14 @@ class NoteStore {
   dismissDeleteConflict() {
     this.deleteConflict = false;
     try { localStorage.removeItem('anotado:delete-conflict'); } catch { /* optional */ }
+  }
+
+  resolveMetadata(id: string, local: boolean) {
+    const revision = this.metadataConflicts[id];
+    if (revision == null || !this.notes[id]) return;
+    this.dirty.delete(id);
+    delete this.metadataConflicts[id];
+    this.queue({ kind: 'put', note: snapshot(this.notes[id]), choice: { revision, local } });
   }
 
   async recoverCopy(id: string) {
@@ -684,6 +766,7 @@ class NoteStore {
   private queue(entry: OutboxEntry, flush = true) {
     const id = entry.kind === 'put' ? entry.note.id : entry.id;
     entry.revision = uid();
+    entry.editor = editor;
     this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
     this.outboxIds.add(id);
     this.pending = this.outboxIds.size;
@@ -695,7 +778,21 @@ class NoteStore {
   private stage(id: string, entry: OutboxEntry) {
     this.writes = this.writes.then(async () => {
       if (this.unsaved.get(id) !== entry) return;
-      await set(id, entry, outboxDb);
+      const epoch = this.epoch;
+      await withCacheLock(async () => {
+        if (epoch !== this.epoch || !activeAccount()) return;
+        const fork = await journal(id, entry, this.heads.get(id));
+        if (epoch !== this.epoch) return;
+        this.heads.set(id, entry.revision);
+        if (fork) {
+          const key = fork.note.id;
+          this.notes[key] = fork.note;
+          this.heads.set(key, fork.revision);
+          this.outboxIds.add(key);
+          this.pending = this.outboxIds.size;
+        }
+      });
+      if (epoch !== this.epoch || !activeAccount()) return;
       if (entry.kind === 'put') await saveNotes([entry.note]);
       else await removeNotes([id]);
       if (this.unsaved.get(id) === entry) this.unsaved.delete(id);
@@ -820,6 +917,17 @@ class NoteStore {
         await this.writes;
         const versions = new Map(this.versions);
         const outbox = await entries<string, OutboxEntry>(outboxDb);
+        if (epoch !== this.epoch) return;
+        // A second tab or the background worker may already have acknowledged these edits.
+        const pending = new Set(outbox.map(([id]) => id));
+        for (const id of this.outboxIds) {
+          if (pending.has(id) || this.unsaved.has(id) || this.dirty.has(id) ||
+              this.versions.get(id) !== versions.get(id)) continue;
+          this.outboxIds.delete(id);
+          delete this.rejected[id];
+          delete this.metadataConflicts[id];
+          delete this.removedRemotely[id];
+        }
         for (const [id, entry] of outbox) {
           if (epoch !== this.epoch) return;
           const version = versions.get(id) ?? 0;
@@ -835,12 +943,13 @@ class NoteStore {
                   continue;
                 }
               }
-              // Send the latest known server version, which may be newer than when the edit was queued.
-              const synced = this.notes[id]?.synced ?? entry.note.synced;
+              // Only advance the base for a revision loaded or written by this tab.
+              const own = !!entry.revision && this.heads.get(id) === entry.revision;
+              const synced = own ? this.notes[id]?.synced ?? entry.note.synced : entry.note.synced;
               const send = (refs: boolean) => api<{ note: Note; applied: boolean; conflict?: Note }>(
                 `/api/notes/${encodeURIComponent(id)}`,
-                { method: 'PUT', headers: compactHeaders, body: JSON.stringify({
-                  ...(refs ? compactNote(entry.note) : entry.note), synced,
+                { method: 'PUT', headers: { ...compactHeaders, 'X-Client-Id': entry.editor ?? clientId }, body: JSON.stringify({
+                  ...(refs ? compactNote(entry.note) : entry.note), synced, operation: entry.revision, choice: entry.choice,
                 }) },
               );
               const res = await send(this.attachmentRefs).catch(err => {
@@ -848,8 +957,9 @@ class NoteStore {
                 throw err;
               });
               if (epoch !== this.epoch) return;
-              await resolveFiles(res.note, false, res.applied ? entry.note : undefined);
-              if (res.conflict) await resolveFiles(res.conflict);
+              const signal = this.transfers.signal;
+              await resolveFiles(res.note, false, entry.note, signal);
+              if (res.conflict) await resolveFiles(res.conflict, false, undefined, signal);
               const local = this.notes[id];
               if (res.applied && local?.updated_at === entry.note.updated_at && local.details) {
                 for (const [i, file] of local.details.files.entries()) {
@@ -860,11 +970,14 @@ class NoteStore {
               if (epoch !== this.epoch) return;
               if (res.conflict) await this.applyRemote(res.conflict, true);
               delete this.rejected[id];
-              if (res.applied) {
-                await this.markSynced(id, res.note.updated_at);
-              } else if ((this.versions.get(id) ?? 0) === version && !this.dirty.has(id)) {
-                // The server has a newer version from another device.
+              delete this.metadataConflicts[id];
+              if ((this.versions.get(id) ?? 0) === version && !this.dirty.has(id)) {
                 await this.applyRemote(res.note, true);
+              } else if (own && res.applied && local) {
+                for (const key of ['pinned', 'archived', 'deleted_at', 'reminder_at', 'color'] as const) {
+                  if (local[key] === entry.note[key]) Object.assign(local, { [key]: res.note[key] });
+                }
+                await this.markSynced(id, res.note.updated_at);
               }
             } else {
               if (this.guardedDeletes === undefined && !await this.pull(true)) return;
@@ -895,12 +1008,15 @@ class NoteStore {
             } else if (err instanceof HttpError && err.status >= 400 && err.status < 500 &&
                        ![408, 425, 429].includes(err.status)) {
               if ((this.versions.get(id) ?? 0) !== version || this.dirty.has(id)) continue;
-              const reason = entry.kind === 'delete' ? t('O servidor recusou a eliminação.')
+              const revision = err.status === 409 ? err.payload?.revision : undefined;
+              const reason = revision != null ? t('Conflito no lembrete ou no lixo. Escolhe os valores a manter.')
+                : entry.kind === 'delete' ? t('O servidor recusou a eliminação.')
                 : err.status === 410 ? t('Nota eliminada noutro dispositivo. Podes guardar uma cópia com um novo identificador.')
                 : /too long|too many/.test(err.message)
                   ? t('A nota é demasiado grande para guardar no servidor. Encurta-a para voltar a sincronizar.')
                   : t('O servidor recusou esta nota ({error}). Fica guardada só neste dispositivo.', { error: err.message });
-              if (await acknowledge(id, entry, { status: err.status, reason })) {
+              if (await acknowledge(id, entry, { status: err.status, reason, revision })) {
+                if (revision != null) this.metadataConflicts[id] = revision;
                 this.rejected[id] = reason;
                 if (err.status === 410) this.removedRemotely[id] = true;
               }
@@ -938,10 +1054,11 @@ class NoteStore {
   // Missing or older local records require a full snapshot to repair the cache.
   private covers(manifest: string) {
     const saved: [string, number, number][] = JSON.parse(manifest);
+    const ids = new Set(saved.map(([id]) => id));
     return saved.every(([id, revision, synced]) => {
       const current = this.notes[id];
       return this.hasPending(id) || (current && revision === synced && (current.synced ?? 0) >= synced);
-    }) && Object.values(this.notes).every(n => this.hasPending(n.id) || n.synced === n.updated_at);
+    }) && Object.values(this.notes).every(n => this.hasPending(n.id) || (ids.has(n.id) && n.synced === n.updated_at));
   }
 
   /** Reconcile a delta, with a snapshot fallback for new, expired or damaged caches. */
@@ -987,7 +1104,7 @@ class NoteStore {
       }
       for (const note of serverNotes) {
         if (note.details?.files.length) {
-          await resolveFiles(note);
+          await resolveFiles(note, false, undefined, this.transfers.signal);
           if (this.backgroundOnly && this.attachmentRefs) {
             for (const file of note.details.files) if (file.blob) file.data = '';
           }
@@ -1164,7 +1281,7 @@ class NoteStore {
       const page = await api<{ versions: NoteVersion[]; more?: boolean; retained?: number[] }>(url, { headers: compactHeaders });
       if (epoch === this.epoch && this.notes[id] && this.attachmentRefs) {
         await withCacheLock(async () => {
-          if (epoch !== this.epoch || !this.notes[id]) return;
+          if (epoch !== this.epoch || !this.notes[id] || !activeAccount()) return;
           const retained = page.retained && new Set(page.retained);
           let droppedFiles = false;
           await update<NoteVersion[]>(id, previous => {
@@ -1200,7 +1317,7 @@ class NoteStore {
     const { type, title, content, items, details } = snapshot(version.note);
     if (!await resolveFiles({ ...current, details }, true)) return false;
     if (current !== this.notes[id] || current.updated_at !== revision) throw new Error('Changed note');
-    this.put({ ...current, type, title, content, items, details });
+    this.put({ ...current, type, title, content, items, details: details ?? emptyDetails() });
     this.persistNow();
     return true;
   }

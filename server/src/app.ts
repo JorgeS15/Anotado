@@ -440,7 +440,12 @@ export function createApp({
     if (!('reminder_at' in body)) note.reminder_at = store.get(note.id)?.reminder_at ?? null;
     // `synced` is the server version this edit started from, used to detect concurrent edits.
     const base = typeof body.synced === 'number' ? body.synced : undefined;
-    const result = store.upsert(note, { base, client: clientId(c) });
+    const operation = body.operation;
+    if (operation !== undefined && (typeof operation !== 'string' || !/^[a-zA-Z0-9_-]{1,80}$/.test(operation)))
+      throw new ValidationError('invalid operation');
+    const choice = typeof body.choice?.local === 'boolean' ? body.choice : undefined;
+    const result = store.upsert(note, { base, client: clientId(c), operation, choice });
+    if (result.metadataConflict) return c.json({ error: 'metadata conflict', revision: result.note.updated_at }, 409);
     if (result.applied) broadcast({ type: 'upsert', note: result.note });
     if (result.conflict) broadcast({ type: 'upsert', note: result.conflict });
     if (compact) return c.json({

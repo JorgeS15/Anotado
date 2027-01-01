@@ -32,6 +32,8 @@ export interface NoteVersion {
 export interface UpsertOptions {
   /** The server `updated_at` the client based its edit on, if known. */
   base?: number;
+  operation?: string;
+  choice?: { revision: number; local: boolean };
   /** Which device made the edit. */
   client?: string;
   /** Always snapshot the previous version, ignoring the throttle. */
@@ -43,6 +45,7 @@ export interface UpsertResult {
   applied: boolean;
   /** A copy of the losing side, when two devices edited the same note concurrently. */
   conflict?: Note;
+  metadataConflict?: boolean;
 }
 
 /** Snapshot the previous content at most this often while a note is being edited. */
@@ -82,6 +85,13 @@ export function sameContent(a: Note, b: Note): boolean {
   );
 }
 
+const metadataKeys = ['pinned', 'archived', 'color', 'deleted_at', 'reminder_at'] as const;
+function revisionState(n: Note) {
+  const digest = createHash('sha256').update(JSON.stringify([n.title, n.type, n.content, n.items, n.details])).digest('hex');
+  return { digest, pinned: n.pinned, archived: n.archived, color: n.color,
+    deleted_at: n.deleted_at, reminder_at: n.reminder_at ?? null };
+}
+
 export class Store implements SessionStore, PasskeyStore {
   private db: DatabaseSync;
 
@@ -104,6 +114,13 @@ export class Store implements SessionStore, PasskeyStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS note_bases (
+        id TEXT, revision INTEGER, state TEXT NOT NULL, PRIMARY KEY(id,revision));
+      CREATE TABLE IF NOT EXISTS write_receipts (
+        id TEXT, client TEXT, operation TEXT, conflict INTEGER DEFAULT 0, PRIMARY KEY(id,client,operation));
+      CREATE TABLE IF NOT EXISTS push_jobs (
+        id TEXT, at INTEGER, endpoint TEXT, attempt INTEGER, next_at INTEGER, PRIMARY KEY(id,endpoint));
+      CREATE INDEX IF NOT EXISTS push_due ON push_jobs(next_at);
       CREATE TABLE IF NOT EXISTS removed_notes (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS meta (
         key TEXT PRIMARY KEY,
@@ -292,6 +309,15 @@ export class Store implements SessionStore, PasskeyStore {
     const client = options.client ?? null;
     return this.transaction(() => {
       const existing = this.get(note.id);
+      if (client && options.operation) {
+        const receipt = this.db.prepare('INSERT OR IGNORE INTO write_receipts(id,client,operation) VALUES (?,?,?)')
+          .run(note.id, client, options.operation);
+        if (!receipt.changes && existing) return { note: existing, applied: false };
+        // Keep conflict receipts until permanent deletion. Bound ordinary autosaves.
+        this.db.prepare(`DELETE FROM write_receipts WHERE id=? AND conflict=0 AND rowid <= (
+          SELECT rowid FROM write_receipts WHERE id=? AND conflict=0 ORDER BY rowid DESC LIMIT 1 OFFSET 128
+        )`).run(note.id, note.id);
+      }
       if (!existing) {
         this.db.prepare('DELETE FROM removed_notes WHERE id = ?').run(note.id);
         this.write(note, client);
@@ -299,7 +325,39 @@ export class Store implements SessionStore, PasskeyStore {
       }
 
       const incoming = { ...note, created_at: Math.min(existing.created_at, note.created_at) };
-      const concurrent =
+      const before = revisionState(existing);
+      let independent = false;
+      if (options.base !== undefined && existing.updated_at > options.base) {
+        const row = this.db.prepare('SELECT state FROM note_bases WHERE id=? AND revision=?')
+          .get(note.id, options.base);
+        const base: typeof before | undefined = row && JSON.parse(String(row.state));
+        for (const key of metadataKeys) {
+          const value = incoming[key] ?? null;
+          if (value === before[key]) continue;
+          if (base && value === base[key]) Object.assign(incoming, { [key]: before[key] });
+          else if (!base || before[key] !== base[key]) {
+            if (key === 'deleted_at' || key === 'reminder_at') {
+              if (options.choice?.revision === existing.updated_at) {
+                if (!options.choice.local) Object.assign(incoming, { [key]: before[key] });
+                continue;
+              }
+              this.db.prepare('DELETE FROM write_receipts WHERE id=? AND client=? AND operation=?')
+                .run(note.id, client, options.operation ?? null);
+              return { note: existing, applied: false, metadataConflict: true };
+            }
+            if (!base || incoming.updated_at < existing.updated_at) Object.assign(incoming, { [key]: before[key] });
+          }
+        }
+        // Only one side touched the body: keep it independently of clock order.
+        if (base && revisionState(note).digest === base.digest) {
+          const { type, title, content, items, details } = existing;
+          Object.assign(incoming, { type, title, content, items, details });
+          if (metadataKeys.every(k => (incoming[k] ?? null) === before[k])) return { note: existing, applied: false };
+          independent = true;
+        } else if (base && before.digest === base.digest) independent = true;
+        if (independent) incoming.updated_at = Math.max(existing.updated_at, incoming.updated_at);
+      }
+      const concurrent = !independent &&
         options.base !== undefined &&
         existing.updated_at > options.base &&
         this.lastClient(note.id) !== client &&
@@ -320,6 +378,10 @@ export class Store implements SessionStore, PasskeyStore {
           updated_at: now,
         };
         this.write(conflict, 'conflict');
+        if (client && options.operation) {
+          this.db.prepare('UPDATE write_receipts SET conflict=1 WHERE id=? AND client=? AND operation=?')
+            .run(note.id, client, options.operation);
+        }
       }
       if (!applied) return { note: existing, applied: false, conflict };
 
@@ -331,6 +393,14 @@ export class Store implements SessionStore, PasskeyStore {
       const removedFile = existing.details?.files.some(old =>
         !incoming.details?.files.some(file => file.name === old.name && file.data === old.data));
       if (!sameContent(existing, incoming)) this.saveVersion(existing, now, options.forceVersion || removedFile);
+      if (incoming.updated_at !== existing.updated_at) {
+        this.db.prepare('INSERT OR REPLACE INTO note_bases VALUES (?,?,?)')
+          .run(note.id, existing.updated_at, JSON.stringify(before));
+        this.db.prepare(`DELETE FROM note_bases WHERE id=? AND revision <= (
+          SELECT revision FROM note_bases WHERE id=? ORDER BY revision DESC LIMIT 1 OFFSET 64
+        )`).run(note.id, note.id);
+        this.db.prepare('DELETE FROM push_jobs WHERE id=?').run(note.id);
+      }
       this.write(incoming, client);
       return { note: incoming, applied: true, conflict };
     });
@@ -343,6 +413,9 @@ export class Store implements SessionStore, PasskeyStore {
   delete(id: string): boolean {
     return this.transaction(() => {
       this.db.prepare('INSERT OR IGNORE INTO removed_notes(id) VALUES (?)').run(id);
+      this.db.prepare('DELETE FROM note_bases WHERE id=?').run(id);
+      this.db.prepare('DELETE FROM write_receipts WHERE id=?').run(id);
+      this.db.prepare('DELETE FROM push_jobs WHERE id=?').run(id);
       this.db.prepare('DELETE FROM note_versions WHERE note_id = ?').run(id);
       return this.db.prepare('DELETE FROM notes WHERE id = ?').run(id).changes > 0;
     });
@@ -375,6 +448,32 @@ export class Store implements SessionStore, PasskeyStore {
     this.db.prepare('UPDATE notes SET reminded_at = ? WHERE id = ?').run(reminderAt, id);
   }
 
+  queueReminder(id: string, at: number, now: number, push: boolean) {
+    this.transaction(() => {
+      this.markReminded(id, at);
+      if (push) this.db.prepare(`INSERT OR IGNORE INTO push_jobs
+        SELECT ?, ?, endpoint, 0, ? FROM push_subscriptions`).run(id, at, now);
+    });
+  }
+
+  duePush(now: number) {
+    this.db.prepare('DELETE FROM push_jobs WHERE attempt > 0 AND at <= ?').run(now - 86400000);
+    return this.db.prepare(`SELECT j.*, s.p256dh, s.auth FROM push_jobs j
+      JOIN push_subscriptions s USING(endpoint) WHERE j.next_at <= ?`).all(now) as unknown as
+      { id: string; at: number; endpoint: string; attempt: number; p256dh: string; auth: string }[];
+  }
+
+  claimPush(id: string, at: number, endpoint: string, attempt: number, now: number) {
+    const next = now + Math.min(3600000, 60000 * 2 ** attempt);
+    return this.db.prepare(`UPDATE push_jobs SET attempt=attempt+1, next_at=?
+      WHERE id=? AND at=? AND endpoint=? AND attempt=? AND next_at<=?`)
+      .run(next, id, at, endpoint, attempt, now).changes > 0;
+  }
+
+  finishPush(id: string, at: number, endpoint: string) {
+    this.db.prepare('DELETE FROM push_jobs WHERE id=? AND at=? AND endpoint=?').run(id, at, endpoint);
+  }
+
   subscriptions(): StoredSubscription[] {
     const rows = this.db.prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions').all() as unknown as {
       endpoint: string;
@@ -394,6 +493,7 @@ export class Store implements SessionStore, PasskeyStore {
   }
 
   removeSubscription(endpoint: string) {
+    this.db.prepare('DELETE FROM push_jobs WHERE endpoint = ?').run(endpoint);
     this.db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
   }
 

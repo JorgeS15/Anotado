@@ -1,5 +1,8 @@
 /** English texts, by their Portuguese original (see i18n.ts). */
 export const en: Record<string, string> = {
+  "Conflito no lembrete ou no lixo. Escolhe os valores a manter.": "Reminder or trash conflict. Choose which values to keep.",
+  "Usar os valores do servidor": "Use server values",
+  "Usar os valores deste dispositivo": "Use values from this device",
   "Escolher ficheiro": "Choose file",
   "A mostrar versões guardadas neste dispositivo.": "Showing versions saved on this device.",
   "Liga-te ao servidor para recuperar os anexos em falta.": "Connect to the server to recover missing attachments.",

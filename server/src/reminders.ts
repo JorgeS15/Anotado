@@ -50,11 +50,21 @@ export async function sendDueReminders(
 ): Promise<number> {
   const due = store.dueReminders(now);
   for (const note of due) {
-    // Mark first, so a slow or failing push service never sends the same reminder twice.
-    store.markReminded(note.id, note.reminder_at!);
+    store.queueReminder(note.id, note.reminder_at!, now, !!push);
     onsent(note);
-    const sent = push ? await notifyAll(store, push, reminderPayload(note)) : 0;
-    log.info('reminder sent', { note: note.id.slice(0, 8), devices: sent });
+  }
+  if (push) for (const { id, at, endpoint, attempt, p256dh, auth } of store.duePush(now)) {
+    if (!store.claimPush(id, at, endpoint, attempt, now)) continue;
+    const note = store.get(id, false);
+    if (!note || note.deleted_at != null || note.reminder_at !== at) {
+      store.finishPush(id, at, endpoint);
+      continue;
+    }
+    const result = await sendPush({ endpoint, keys: { p256dh, auth } }, reminderPayload(note),
+      push.keys, push.subject, push.fetcher);
+    if (result === 'gone') store.removeSubscription(endpoint);
+    if (result !== 'retry') store.finishPush(id, at, endpoint);
+    log.info('reminder delivery', { note: id.slice(0, 8), attempt, result });
   }
   return due.length;
 }

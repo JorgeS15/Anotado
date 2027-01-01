@@ -6,8 +6,8 @@ import { encryptForTest } from '../src/colornote.ts';
 import { Store } from '../src/db.ts';
 import { makeNote } from './helpers.ts';
 
-function setup() {
-  const store = new Store(':memory:');
+function setup(file = ':memory:') {
+  const store = new Store(file);
   const { app } = createApp({ store, password: 'pw', secret: 'secret', version: '9.9.9' });
   let cookie = '';
   const call = (path: string, init: RequestInit = {}) =>
@@ -291,4 +291,66 @@ test('incremental sync, deduplication, versions, collection and old clients', as
   store.collectAttachments();
   assert.equal(store.attachment(file.blob), undefined);
   assert.equal((await json('/api/notes/n1', 'PUT', edit, headers)).status, 424);
+});
+
+test('disjoint metadata merges in either clock order, incompatible reminders require a choice', async () => {
+  for (const [left, right] of [
+    [{ reminder_at: 6000 }, { pinned: true }],
+    [{ deleted_at: 1500 }, { pinned: true }],
+    [{ archived: true }, { color: 'blue' as const }],
+    [{ content: 'edited' }, { pinned: true }],
+  ]) for (const reverse of [true, false]) {
+    const { store, login, json } = setup();
+    await login();
+    store.upsert(makeNote());
+    const changes = reverse ? [right, left] : [left, right];
+    for (const [i, change] of changes.entries()) {
+      const updated_at = reverse ? 3000 - i : 2000 + i;
+      const res = await json('/api/notes/n1', 'PUT', { ...makeNote({ ...change, updated_at }), synced: 1000 },
+        { 'x-client-id': String(i) });
+      assert.equal(res.status, 200);
+    }
+    assert.equal(store.all().length, 1);
+    const note = store.get('n1')!;
+    assert.deepEqual(note, { ...note, ...left, ...right });
+    store.close();
+  }
+  const { store, login, json } = setup();
+  await login();
+  store.upsert(makeNote());
+  store.upsert(makeNote({ reminder_at: 6000, updated_at: 2000 }));
+  const res = await json('/api/notes/n1', 'PUT', { ...makeNote({ reminder_at: 7000, updated_at: 3000 }), synced: 1000 });
+  assert.equal(res.status, 409);
+  assert.equal(store.get('n1')?.reminder_at, 6000);
+  for (const local of [false, true]) {
+    const answer = await json('/api/notes/n1', 'PUT', {
+      ...makeNote({ reminder_at: 7000, updated_at: 3000 }), synced: 1000,
+      choice: { revision: 2000, local },
+    });
+    assert.equal(answer.status, 200);
+    assert.equal(store.get('n1')?.reminder_at, local ? 7000 : 6000);
+  }
+});
+
+test('retrying a committed operation creates a single conflict copy', async () => {
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'anotado-receipts-'));
+  const file = join(dir, 'notes.db');
+  const initial = new Store(file);
+  initial.upsert(makeNote());
+  initial.upsert(makeNote({ content: 'A', updated_at: 3000 }), { client: 'a' });
+  initial.close();
+  for (let i = 0; i < 4; i++) {
+    const { store, login, json } = setup(file);
+    await login();
+    const res = await json('/api/notes/n1', 'PUT', {
+      ...makeNote({ content: 'B', updated_at: 2000 }), synced: 1000, operation: 'stable',
+    }, { 'x-client-id': 'b' });
+    assert.equal(res.status, 200);
+    assert.deepEqual(store.all().map(n => n.content).sort(), ['A', 'B']);
+    store.close();
+  }
+  rmSync(dir, { recursive: true, force: true });
 });

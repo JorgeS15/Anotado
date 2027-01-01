@@ -90,3 +90,29 @@ test('reminders survive edits from devices that do not know about them', async (
   assert.equal((await subscribe(subscription('http://169.254.169.254/'))).status, 400);
   assert.equal(store.subscriptions().length, 1);
 });
+
+test('retry only transient deliveries and cancel retries on edit or expiry', async () => {
+  for (const action of ['retry', 'edit', 'expire']) {
+    const store = new Store(':memory:');
+    store.upsert(makeNote({ reminder_at: 5000 }));
+    for (const name of ['ok', 'busy', 'invalid']) store.addSubscription(subscription('https://push.example/' + name));
+    const calls: string[] = [];
+    const fetcher = (async (url: string) => {
+      calls.push(url);
+      const status = url.endsWith('invalid') ? 400 : url.endsWith('busy') && calls.length <= 3 ? 503 : 201;
+      return new Response(null, { status });
+    }) as unknown as typeof fetch;
+    let shown = 0;
+    const push = { keys: generateVapidKeys(), subject: 'mailto:a@b.c', fetcher };
+    const tick = (now: number) => sendDueReminders(store, push, () => shown++, now);
+    await tick(5000);
+    await tick(64000);
+    assert.equal(calls.length, 3);
+    if (action === 'edit') store.upsert(makeNote({ title: 'changed', reminder_at: 5000, updated_at: 4000 }));
+    await tick(action === 'expire' ? 90000000 : 65000);
+    await tick(500000);
+    assert.deepEqual(calls.slice(3), action === 'retry' ? ['https://push.example/busy'] : []);
+    assert.equal(shown, 1);
+    store.close();
+  }
+});
