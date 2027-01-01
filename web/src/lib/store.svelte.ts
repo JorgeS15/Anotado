@@ -23,18 +23,51 @@ type OutboxEntry = ({ kind: 'put'; note: Note } | { kind: 'delete'; id: string; 
   editor?: string;
   fork?: { id: string; source?: string; revision: string };
   choice?: Choice;
+  alternative?: Partial<Note>;
   rejection?: { status: number; reason: string; revision?: number };
 };
 
 type Choice = { revision: number; local: boolean };
 const editor = uid();
+const draftPrefix = 'anotado:draft:' + account + ':';
+const draftKey = draftPrefix + editor;
 
 function activeAccount() {
   return !localStorage.getItem(SIGNED_OUT) && (window.localStorage.getItem('anotado:account') || 'admin') === account;
 }
 
+const fields = ['pinned', 'archived', 'deleted_at', 'reminder_at', 'color'] as const;
+function sameBody(a: Note, b: Note) {
+  const details = (n: Note) => n.details && { ...n.details,
+    files: n.details.files.map(({ name, type, data }) => ({ name, type, data })) };
+  return a.title === b.title && a.type === b.type && a.content === b.content &&
+    JSON.stringify(a.items) === JSON.stringify(b.items) &&
+    JSON.stringify(details(a)) === JSON.stringify(details(b));
+}
+
+// Merge edits based on the same local snapshot. Only fork divergent bodies.
+function mergeTabs(entry: OutboxEntry & { kind: 'put' }, prior: Note, base?: Note) {
+  const incoming = entry.note;
+  if (base?.updated_at !== incoming.synced || incoming.synced !== prior.synced) base = undefined;
+  for (const key of fields) {
+    const current = incoming[key] ?? null;
+    const previous = prior[key] ?? null;
+    if (previous === current || (base && previous === (base[key] ?? null))) continue;
+    if (base && current === (base[key] ?? null)) Object.assign(incoming, { [key]: previous });
+    else {
+      entry.alternative ??= {};
+      Object.assign(entry.alternative, { [key]: previous });
+    }
+  }
+  if (sameBody(prior, incoming) || (base && sameBody(prior, base))) return true;
+  if (!base || !sameBody(incoming, base)) return false;
+  const { title, type, content, items, details } = prior;
+  Object.assign(incoming, { title, type, content, items, details });
+  return true;
+}
+
 // Read and replace atomically. An unseen branch must survive even if both tabs close offline.
-async function journal(id: string, entry: OutboxEntry, expected?: string) {
+async function journal(id: string, entry: OutboxEntry, expected?: string, base?: Note) {
   let fork: (OutboxEntry & { kind: 'put' }) | undefined;
   await outboxDb('readwrite', db => {
     const request = db.get(id);
@@ -43,6 +76,10 @@ async function journal(id: string, entry: OutboxEntry, expected?: string) {
         const prior = request.result as OutboxEntry | undefined;
         if (prior?.kind === 'put' && prior.revision !== expected && prior.editor !== editor &&
             prior.revision !== entry.revision) {
+          if (entry.kind === 'put' && mergeTabs(entry, prior.note, base)) {
+            db.put(entry, id);
+            return;
+          }
           const time = now();
           const title = (prior.note.title || 'Nota').slice(0, 989).replace(/[\uD800-\uDBFF]$/, '') + ' (conflito)';
           fork = { kind: 'put', editor, revision: uid(), note: { ...prior.note, id: uid(), title,
@@ -116,8 +153,9 @@ function compactNote(note: Note) {
     file.blob ? { name: file.name, type: file.type, blob: file.blob } : file) } };
 }
 
-async function resolveFiles(note: Note, offline = false, uploaded?: Note, signal?: AbortSignal) {
-  for (const [index, file] of (note.details?.files ?? []).entries()) {
+const downloads = new Map<string, Promise<string>>();
+async function resolveFiles(note: Note, offline = false, uploaded?: Map<string, string>, signal?: AbortSignal) {
+  for (const file of note.details?.files ?? []) {
     if (file.data || !file.blob) continue;
     if (!/^[a-f0-9]{64}$/.test(file.blob)) throw new Error('Invalid attachment');
     let data = await get<string>(file.blob, filesDb);
@@ -125,14 +163,22 @@ async function resolveFiles(note: Note, offline = false, uploaded?: Note, signal
       if (offline) return false;
       const timeout = AbortSignal.timeout(25000);
       const transfer = signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout;
-      data = uploaded?.details?.files[index]?.blob === file.blob ? uploaded.details.files[index].data : (await api<{data: string}>(
-        '/api/attachments/' + file.blob, { redirect: 'error', signal: transfer })).data;
-      if (!data) throw new Error('Missing attachment');
       const key = file.blob;
-      await withCacheLock(async () => {
-        if (signal?.aborted || !activeAccount() || !hadAuth()) throw new Error('Session ended');
-        await set(key, data, filesDb);
-      });
+      let pending = downloads.get(key);
+      if (!pending) {
+        pending = (async () => {
+          const value = uploaded?.get(key) ?? (await api<{data: string}>(
+            '/api/attachments/' + key, { redirect: 'error', signal: transfer })).data;
+          if (!value) throw new Error('Missing attachment');
+          await withCacheLock(async () => {
+            if (signal?.aborted || !activeAccount() || !hadAuth()) throw new Error('Session ended');
+            await set(key, value, filesDb);
+          });
+          return value;
+        })().finally(() => { if (downloads.get(key) === pending) downloads.delete(key); });
+        downloads.set(key, pending);
+      }
+      data = await pending;
     }
     file.data = data;
   }
@@ -308,6 +354,8 @@ class NoteStore {
   private sendingSettings = false;
   private epoch = 0;
   private transfers = new AbortController();
+  private bases = new Map<string, Note>();
+  tabConflicts = $state<Record<string, Partial<Note>>>({});
   private heads = new Map<string, string | undefined>();
   metadataConflicts = $state<Record<string, number>>({});
   private latestPull = 0;
@@ -398,9 +446,13 @@ class NoteStore {
       if (available ? !note.details?.files.some(f => f.blob && !f.data && !available.has(f.blob))
                     : await resolveFiles(note, true)) map[note.id] = note;
     }
+    for (const n of Object.values(map)) {
+      if (n.synced === n.updated_at) this.bases.set(n.id, snapshot(n));
+    }
     // The outbox is the write-ahead journal. Replay interrupted cache writes on startup.
     for (const [id, entry] of outbox) {
       this.heads.set(id, entry.revision);
+      if (entry.alternative) this.showTabConflict(id, entry.alternative);
       this.outboxIds.add(id);
       if (entry.rejection) {
         this.rejected[id] = entry.rejection.reason;
@@ -630,8 +682,26 @@ class NoteStore {
   }
 
   async logout() {
-    try { localStorage.setItem(SIGNED_OUT, 'pending'); }
-    catch { this.storageError = true; return; }
+    this.persistNow();
+    await this.writes;
+    let proceed = false;
+    try {
+      await withCacheLock(async () => {
+        if (!activeAccount()) return;
+        // The journal is shared by every tab. Include drafts still inside the debounce window.
+        const queued = await keys(outboxDb);
+        const drafts = Object.keys(window.localStorage).some(k => k.startsWith(draftPrefix));
+        if ((queued.length || drafts || this.pending || this.dirty.size || settingsPending() ||
+            this.settingsDirty || this.storageError) &&
+            !confirm(t('Há alterações por sincronizar que se vão perder. Terminar sessão mesmo assim?'))) return;
+        localStorage.setItem(SIGNED_OUT, 'pending');
+        for (const key of Object.keys(window.localStorage)) {
+          if (key.startsWith(draftPrefix)) window.localStorage.removeItem(key);
+        }
+        proceed = true;
+      });
+    } catch { this.storageError = true; }
+    if (!proceed) return;
     try { localStorage.setItem('anotado:offer-passkey', this.passkeysAvailable ? '1' : '0'); }
     catch { /* Optional display hint only. */ }
     this.logoutPending = true;
@@ -643,6 +713,8 @@ class NoteStore {
     this.dirty.clear();
     this.unsaved.clear();
     this.heads.clear();
+    this.bases.clear();
+    this.tabConflicts = {};
     this.metadataConflicts = {};
     this.lastRefresh = 0;
     localStorage.removeItem('anotado:last-refresh');
@@ -660,10 +732,8 @@ class NoteStore {
     this.settingsDirty = false;
     this.outboxIds.clear();
     this.pending = 0;
-    if (this.multiUser) {
-      this.revoking = true;
-      await disablePush().catch(() => {});
-    }
+    this.revoking = true;
+    if (import.meta.env.MODE !== 'embedded') await disablePush().catch(() => {});
     const remote = this.revoke();
     await this.writes;
     await withCacheLock(async () => {
@@ -686,6 +756,7 @@ class NoteStore {
     if (!authenticated) {
       this.epoch++;
       this.transfers.abort();
+      downloads.clear();
       this.transfers = new AbortController();
     }
     rememberAuth(authenticated);
@@ -707,6 +778,7 @@ class NoteStore {
     this.changed(note.id);
     this.notes[note.id] = note;
     this.dirty.add(note.id);
+    try { window.localStorage.setItem(draftKey, '1'); } catch { this.storageError = true; }
     clearTimeout(this.saveTimer);
     this.saveTimer = setTimeout(() => this.persistNow(), SAVE_DELAY);
   }
@@ -720,6 +792,20 @@ class NoteStore {
   dismissDeleteConflict() {
     this.deleteConflict = false;
     try { localStorage.removeItem('anotado:delete-conflict'); } catch { /* optional */ }
+  }
+
+  private showTabConflict(id: string, alternative: Partial<Note>) {
+    this.tabConflicts[id] = alternative;
+    this.rejected[id] = t('Alterações incompatíveis em dois separadores. Escolhe os valores a manter.');
+  }
+
+  resolveTab(id: string, other: boolean) {
+    const alternative = this.tabConflicts[id];
+    if (!alternative || !this.notes[id]) return;
+    delete this.tabConflicts[id];
+    delete this.rejected[id];
+    this.update(id, other ? alternative : {});
+    this.persistNow();
   }
 
   resolveMetadata(id: string, local: boolean) {
@@ -749,6 +835,8 @@ class NoteStore {
     this.dirty.delete(id);
     delete this.rejected[id];
     delete this.notes[id];
+    this.bases.delete(id);
+    delete this.tabConflicts[id];
     this.changed(id);
     this.queue({ kind: 'delete', id, base });
   }
@@ -767,6 +855,7 @@ class NoteStore {
     const id = entry.kind === 'put' ? entry.note.id : entry.id;
     entry.revision = uid();
     entry.editor = editor;
+    if (entry.kind === 'put' && this.tabConflicts[id]) entry.alternative = $state.snapshot(this.tabConflicts[id]);
     this.versions.set(id, (this.versions.get(id) ?? 0) + 1);
     this.outboxIds.add(id);
     this.pending = this.outboxIds.size;
@@ -781,9 +870,20 @@ class NoteStore {
       const epoch = this.epoch;
       await withCacheLock(async () => {
         if (epoch !== this.epoch || !activeAccount()) return;
-        const fork = await journal(id, entry, this.heads.get(id));
+        const before = entry.kind === 'put' ? { ...entry.note } : undefined;
+        const fork = await journal(id, entry, this.heads.get(id), this.bases.get(id));
         if (epoch !== this.epoch) return;
         this.heads.set(id, entry.revision);
+        if (entry.alternative) this.showTabConflict(id, entry.alternative);
+        if (before && entry.kind === 'put' && this.notes[id]) {
+          const local = this.notes[id];
+          for (const key of fields) {
+            if (local[key] === before[key] && entry.note[key] !== before[key])
+              Object.assign(local, { [key]: entry.note[key] });
+          }
+          if (this.unsaved.get(id) === entry && !this.dirty.has(id) && !sameBody(before, entry.note))
+            this.notes[id] = snapshot(entry.note);
+        }
         if (fork) {
           const key = fork.note.id;
           this.notes[key] = fork.note;
@@ -796,6 +896,7 @@ class NoteStore {
       if (entry.kind === 'put') await saveNotes([entry.note]);
       else await removeNotes([id]);
       if (this.unsaved.get(id) === entry) this.unsaved.delete(id);
+      if (!this.unsaved.size && !this.dirty.size) window.localStorage.removeItem(draftKey);
     }).catch(() => { this.storageError = true; });
   }
 
@@ -924,6 +1025,7 @@ class NoteStore {
           if (pending.has(id) || this.unsaved.has(id) || this.dirty.has(id) ||
               this.versions.get(id) !== versions.get(id)) continue;
           this.outboxIds.delete(id);
+          delete this.tabConflicts[id];
           delete this.rejected[id];
           delete this.metadataConflicts[id];
           delete this.removedRemotely[id];
@@ -932,6 +1034,16 @@ class NoteStore {
           if (epoch !== this.epoch) return;
           const version = versions.get(id) ?? 0;
           if (this.unsaved.has(id) || this.dirty.has(id) || (this.versions.get(id) ?? 0) !== version) continue;
+          if (entry.alternative) {
+            // Decisions always apply to the exact pair saved in the journal, including
+            // when a different tab or the background worker reads it first.
+            if (entry.kind === 'put') this.notes[id] = snapshot(entry.note);
+            this.heads.set(id, entry.revision);
+            this.outboxIds.add(id);
+            this.showTabConflict(id, entry.alternative);
+            continue;
+          }
+          delete this.tabConflicts[id];
           if (entry.rejection && !this.refreshing) continue;
           let keep = false;
           try {
@@ -943,10 +1055,10 @@ class NoteStore {
                   continue;
                 }
               }
-              // Only advance the base for a revision loaded or written by this tab.
+              // A newer acknowledgement in memory is not the base of an already staged edit.
               const own = !!entry.revision && this.heads.get(id) === entry.revision;
-              const synced = own ? this.notes[id]?.synced ?? entry.note.synced : entry.note.synced;
-              const send = (refs: boolean) => api<{ note: Note; applied: boolean; conflict?: Note }>(
+              const synced = entry.note.synced;
+              const send = (refs: boolean) => api<{ note: Note; applied: boolean; conflict?: Note; uploadedBlobs?: string[] }>(
                 `/api/notes/${encodeURIComponent(id)}`,
                 { method: 'PUT', headers: { ...compactHeaders, 'X-Client-Id': entry.editor ?? clientId }, body: JSON.stringify({
                   ...(refs ? compactNote(entry.note) : entry.note), synced, operation: entry.revision, choice: entry.choice,
@@ -958,7 +1070,12 @@ class NoteStore {
               });
               if (epoch !== this.epoch) return;
               const signal = this.transfers.signal;
-              await resolveFiles(res.note, false, entry.note, signal);
+              const uploaded = new Map<string, string>();
+              res.uploadedBlobs?.forEach((blob, i) => {
+                const data = entry.note.details?.files[i]?.data;
+                if (blob && data) uploaded.set(blob, data);
+              });
+              await resolveFiles(res.note, false, uploaded, signal);
               if (res.conflict) await resolveFiles(res.conflict, false, undefined, signal);
               const local = this.notes[id];
               if (res.applied && local?.updated_at === entry.note.updated_at && local.details) {
@@ -972,12 +1089,14 @@ class NoteStore {
               delete this.rejected[id];
               delete this.metadataConflicts[id];
               if ((this.versions.get(id) ?? 0) === version && !this.dirty.has(id)) {
-                await this.applyRemote(res.note, true);
+                await this.applyRemote(res.note, true, own && res.applied ? entry.note : undefined);
               } else if (own && res.applied && local) {
                 for (const key of ['pinned', 'archived', 'deleted_at', 'reminder_at', 'color'] as const) {
                   if (local[key] === entry.note[key]) Object.assign(local, { [key]: res.note[key] });
                 }
-                await this.markSynced(id, res.note.updated_at);
+                // A merged body may include unseen remote edits. Never advance the local
+                // base until the canonical body has actually been incorporated.
+                if (sameBody(entry.note, res.note)) await this.markSynced(id, res.note.updated_at);
               }
             } else {
               if (this.guardedDeletes === undefined && !await this.pull(true)) return;
@@ -1009,7 +1128,7 @@ class NoteStore {
                        ![408, 425, 429].includes(err.status)) {
               if ((this.versions.get(id) ?? 0) !== version || this.dirty.has(id)) continue;
               const revision = err.status === 409 ? err.payload?.revision : undefined;
-              const reason = revision != null ? t('Conflito no lembrete ou no lixo. Escolhe os valores a manter.')
+              const reason = revision != null ? t('Conflito nos dados da nota. Escolhe os valores a manter.')
                 : entry.kind === 'delete' ? t('O servidor recusou a eliminação.')
                 : err.status === 410 ? t('Nota eliminada noutro dispositivo. Podes guardar uma cópia com um novo identificador.')
                 : /too long|too many/.test(err.message)
@@ -1069,6 +1188,7 @@ class NoteStore {
     // Changed by a live event after the request started: the response is older than what we have.
     const newer = (id: string) => (this.liveChanges.get(id) ?? 0) > startedAt;
     let serverNotes: Note[];
+    const deferred = new Set<string>();
     let generation: string | undefined;
     let deleted: Set<string> | undefined;
     let validator: string | undefined;
@@ -1104,6 +1224,7 @@ class NoteStore {
       }
       for (const note of serverNotes) {
         if (note.details?.files.length) {
+          if (this.hasPending(note.id)) { deferred.add(note.id); continue; }
           await resolveFiles(note, false, undefined, this.transfers.signal);
           if (this.backgroundOnly && this.attachmentRefs) {
             for (const file of note.details.files) if (file.blob) file.data = '';
@@ -1126,11 +1247,12 @@ class NoteStore {
     const toStore: Note[] = [];
     for (const note of serverNotes) {
       seen.add(note.id);
-      if (this.hasPending(note.id) || newer(note.id)) continue;
+      if (deferred.has(note.id) || this.hasPending(note.id) || newer(note.id)) continue;
       const local = this.notes[note.id];
       if (!local || local.updated_at !== note.updated_at || local.synced !== note.updated_at ||
           (this.attachmentRefs && local.details?.files.some(f => !f.blob))) {
         note.synced = note.updated_at;
+        this.bases.set(note.id, snapshot(note));
         this.notes[note.id] = note;
         toStore.push(note);
       }
@@ -1139,7 +1261,10 @@ class NoteStore {
     const removed = Object.keys(this.notes).filter((id) => (!deleted || deleted.has(id)) && !seen.has(id) && !this.hasPending(id) && !newer(id));
     // Forget live changes no running sync still needs.
     if (!this.pulls) this.liveChanges.clear();
-    for (const id of removed) delete this.notes[id];
+    for (const id of removed) {
+      delete this.notes[id];
+      this.bases.delete(id);
+    }
     await saveNotes(toStore).then(() => removeNotes(removed)).catch((err) => {
       this.storageError = true;
       if (background) throw err;
@@ -1147,7 +1272,7 @@ class NoteStore {
     if (epoch !== this.epoch || request !== this.latestPull || this.storageError) return false;
     if (this.auth === 'yes') {
       this.recordRefresh();
-      if (generation && startedAt === this.liveSeq && !this.dirty.size && !this.outboxIds.size) {
+      if (!deferred.size && generation && startedAt === this.liveSeq && !this.dirty.size && !this.outboxIds.size) {
         try {
           localStorage.setItem('anotado:generation', JSON.stringify({ schema: 2, generation, manifest: this.manifest() }));
         } catch { /* The next pull falls back to the full response. */ }
@@ -1189,13 +1314,21 @@ class NoteStore {
     return this.pending || this.settingsConflict ? 'blocked' : 'ok';
   }
 
-  private applyRemote(note: Note, force = false) {
+  private applyRemote(note: Note, force = false, sent?: Note) {
     // A pending local edit is pushed later; the server then decides, keeping a copy on conflict.
     if (!force && this.hasPending(note.id)) return;
     const local = this.notes[note.id];
     if (!force && local && local.updated_at > note.updated_at) return;
     note.synced = note.updated_at;
-    this.notes[note.id] = note;
+    this.bases.set(note.id, snapshot(note));
+    // The checklist mutates its order during a drag and commits on pointerup.
+    // Keep the live item references when the server only echoes the submitted list.
+    if (local && sent && note.type === 'checklist' && sent.type === note.type &&
+        JSON.stringify(sent.items) === JSON.stringify(note.items)) {
+      Object.assign(local, { ...note, items: local.items, details: note.details });
+    } else {
+      this.notes[note.id] = note;
+    }
     this.changed(note.id);
     return saveNotes([snapshot(note)]).catch(() => { this.storageError = true; });
   }
@@ -1226,6 +1359,7 @@ class NoteStore {
       else if (event.type === 'delete' && !this.hasPending(event.id)) {
         this.changed(event.id);
         delete this.notes[event.id];
+        this.bases.delete(event.id);
         removeNotes([event.id]).catch(() => { this.storageError = true; });
       } else if (event.type === 'reload') this.pull();
       else if (event.type === 'settings') this.applySettings(event.settings);

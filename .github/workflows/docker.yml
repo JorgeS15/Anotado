@@ -83,6 +83,10 @@ jobs:
         with:
           name: web-dist
           path: web/dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-android
+          path: web/dist-android
       - name: Install server
         working-directory: server
         run: npm ci --omit=dev

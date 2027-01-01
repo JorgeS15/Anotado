@@ -1,6 +1,9 @@
 /** English texts, by their Portuguese original (see i18n.ts). */
 export const en: Record<string, string> = {
-  "Conflito no lembrete ou no lixo. Escolhe os valores a manter.": "Reminder or trash conflict. Choose which values to keep.",
+  "Conflito nos dados da nota. Escolhe os valores a manter.": "Note properties conflict. Choose which values to keep.",
+  "Alterações incompatíveis em dois separadores. Escolhe os valores a manter.": "Two tabs made conflicting changes. Choose which values to keep.",
+  "Usar os valores do outro separador": "Use values from the other tab",
+  "Usar os valores deste separador": "Use values from this tab",
   "Usar os valores do servidor": "Use server values",
   "Usar os valores deste dispositivo": "Use values from this device",
   "Escolher ficheiro": "Choose file",

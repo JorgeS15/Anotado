@@ -157,3 +157,65 @@ test('migrates inline 1.6 notes and history once and keeps legacy exports readab
   assert.equal(check.prepare('SELECT count(*) AS n FROM attachments').get()?.n, 1);
   check.close();
 });
+
+test('a conflict keeps independent flags and exactly one active reminder', () => {
+  for (const updated_at of [2000, 4000]) {
+    const store = new Store(':memory:');
+    store.upsert(makeNote({ reminder_at: 6000 }));
+    store.upsert(makeNote({ content: 'remote', updated_at: 3000, reminder_at: 6000 }), { client: 'a' });
+    const result = store.upsert(makeNote({ content: 'local', updated_at, pinned: true, reminder_at: 8000 }),
+      { client: 'b', base: 1000 });
+    assert.equal(result.note.content, updated_at === 2000 ? 'remote' : 'local');
+    assert.equal(result.note.pinned, true);
+    assert.equal(result.note.reminder_at, 8000);
+    assert.equal(result.conflict?.reminder_at, null);
+    assert.deepEqual(store.dueReminders(9000).map(n => n.id), ['n1']);
+    store.close();
+  }
+});
+
+test('missing metadata bases require a decision instead of silently losing a pin', () => {
+  for (const count of [64, 65]) {
+    const store = new Store(':memory:');
+    store.upsert(makeNote());
+    for (let i = 1; i <= count; i++) {
+      store.upsert(makeNote({ updated_at: 1000 + i, color: i % 2 ? 'blue' : 'yellow' }), { client: 'a' });
+    }
+    const edit = makeNote({ pinned: true, updated_at: 3000 });
+    const options = { client: 'b', base: 1000, operation: 'pin' };
+    const res = store.upsert(edit, options);
+    if (count === 65) {
+      assert.equal(res.metadataConflict, true);
+      assert.equal(res.applied, false);
+      store.upsert(edit, { ...options, choice: { revision: res.note.updated_at, local: true } });
+    }
+    assert.equal(store.get('n1')?.pinned, true);
+    store.close();
+  }
+});
+
+test('upgrading push ownership clears legacy deliveries once and keeps notes', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'anotado-subscriptions-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, 'notes.db');
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE push_subscriptions (
+    endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at INTEGER NOT NULL);
+    INSERT INTO push_subscriptions VALUES ('old','public','auth',1);
+    CREATE TABLE push_jobs (
+      id TEXT, at INTEGER, endpoint TEXT, attempt INTEGER, next_at INTEGER, PRIMARY KEY(id,endpoint));
+    INSERT INTO push_jobs VALUES ('n1',1,'old',1,2);`);
+  db.close();
+  const upgraded = new Store(file);
+  assert.deepEqual(upgraded.subscriptions(), []);
+  upgraded.upsert(makeNote());
+  upgraded.addSubscription({ endpoint: 'new', keys: { p256dh: 'public', auth: 'auth' } }, 'current');
+  upgraded.close();
+  const reopened = new Store(file);
+  assert.deepEqual(reopened.subscriptions().map(s => s.endpoint), ['new']);
+  assert.equal(reopened.get('n1')?.title, makeNote().title);
+  reopened.close();
+  const check = new DatabaseSync(file);
+  assert.equal(check.prepare('SELECT COUNT(*) AS n FROM push_jobs').get()?.n, 0);
+  check.close();
+});

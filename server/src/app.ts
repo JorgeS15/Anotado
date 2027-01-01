@@ -448,10 +448,15 @@ export function createApp({
     if (result.metadataConflict) return c.json({ error: 'metadata conflict', revision: result.note.updated_at }, 409);
     if (result.applied) broadcast({ type: 'upsert', note: result.note });
     if (result.conflict) broadcast({ type: 'upsert', note: result.conflict });
-    if (compact) return c.json({
-      ...result, note: store.get(note.id, false),
-      ...(result.conflict && { conflict: store.get(result.conflict.id, false) }),
-    });
+    if (compact) {
+      const stored = store.get(note.id, false);
+      // Only attest the request's file order if the stored body is identical.
+      const uploadedBlobs = sameContent(note, result.note)
+        ? stored?.details?.files.map(file => 'blob' in file ? file.blob : null) : undefined;
+      return c.json({ ...result, note: stored, uploadedBlobs,
+        ...(result.conflict && { conflict: store.get(result.conflict.id, false) }),
+      });
+    }
     return c.json(result);
   });
 
@@ -527,7 +532,10 @@ export function createApp({
   };
 
   app.post('/api/push/subscribe', async (c) => {
-    store.addSubscription(subscription(await c.req.json()));
+    const sub = subscription(await c.req.json());
+    const verified = currentSession(c);
+    if (verified?.kind !== 'session') return c.json({ error: 'session required' }, 401);
+    store.addSubscription(sub, verified.session.id);
     return c.json({ ok: true });
   });
 
